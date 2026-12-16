@@ -10,15 +10,13 @@ outbreak, and spawner calculations from `pla-multi-checker`.
 | Emulator | Status |
 | --- | --- |
 | Eden | GDB remote reader (`localhost:1234` by default), detects `main.nss` at runtime |
-| Ryujinx | Windows process reader; live seed read requires the Main NSO base |
-| Ryujinx forks (Sudachi, Suyu, Ruzu/RyuZux) | Windows process reader; live seed read requires the Main NSO base |
+| Ryujinx and forks | Live memory reads are not currently validated; the Windows process address space cannot be assumed to match the game's guest address space |
 | Manual seed input | Available |
 
 ## Current features
 
 - XOROSHIRO128+ implementation.
 - Fixed-seed Pokémon generation.
-- Emulator process discovery and memory reading on Windows.
 - Live PLA group and spawn-pair seed reads using verified PLA structure offsets.
 - Automatic `main.nss` base detection and live reads via Eden's GDB remote server.
 - Experimental read-only Main RNG monitoring via Eden GDB for PLA 1.1.1.

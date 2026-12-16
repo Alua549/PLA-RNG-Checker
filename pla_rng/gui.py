@@ -3,7 +3,6 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from .emulators import WindowsProcessMemory, find_emulator_processes
 from .gdb_remote import GdbRemoteMemory
 from .generation import generate_from_seed, preview_spawn_from_generator_seed
 from .main_rng import DEFAULT_ADVANCE_LIMIT, count_advances, read_main_rng_state
@@ -145,43 +144,29 @@ class MainWindow(tk.Tk):
         self.output.configure(yscrollcommand=output_scrollbar.set)
 
         ttk.Separator(frame).grid(column=0, row=5, columnspan=2, sticky="ew", pady=8)
-        ttk.Label(frame, text="Emulator process").grid(column=0, row=6, sticky="w")
-        self.process = ttk.Combobox(frame, state="readonly", width=28)
-        self.process.grid(column=1, row=6, sticky="ew", padx=(8, 0))
-        ttk.Button(frame, text="Refresh", command=self.refresh_emulators).grid(
-            column=2, row=6, padx=(4, 0)
-        )
-
-        ttk.Label(frame, text="Main NSO base (hex)").grid(column=0, row=7, sticky="w")
-        self.main_base = ttk.Entry(frame, width=30)
-        self.main_base.grid(column=1, row=7, sticky="ew", padx=(8, 0), pady=4)
-        ttk.Label(frame, text="Spawn group").grid(column=0, row=8, sticky="w")
+        ttk.Label(frame, text="Spawn group").grid(column=0, row=6, sticky="w")
         self.group_index = ttk.Spinbox(frame, from_=0, to=511, width=10)
         self.group_index.set("0")
-        self.group_index.grid(column=1, row=8, sticky="w", padx=(8, 0))
+        self.group_index.grid(column=1, row=6, sticky="w", padx=(8, 0))
         ttk.Button(
-            frame, text="Read live seeds (Windows)", command=self.read_live_seeds
-        ).grid(column=0, row=9, columnspan=2, pady=(6, 0))
-
-        ttk.Button(frame, text="Auto-read through GDB", command=self.read_gdb_seeds).grid(
-            column=0, row=10, columnspan=2, pady=(6, 0)
-        )
+            frame, text="Read live seeds via GDB", command=self.read_gdb_seeds
+        ).grid(column=0, row=7, columnspan=2, pady=(6, 0))
 
         ttk.Label(frame, text="Preview rolls / guaranteed IVs").grid(
-            column=0, row=11, sticky="w"
+            column=0, row=8, sticky="w"
         )
         self.preview_rolls = ttk.Spinbox(frame, from_=1, to=100, width=5)
         self.preview_rolls.set("1")
-        self.preview_rolls.grid(column=1, row=11, sticky="w", padx=(8, 0))
+        self.preview_rolls.grid(column=1, row=8, sticky="w", padx=(8, 0))
         self.preview_ivs = ttk.Spinbox(frame, from_=0, to=6, width=5)
         self.preview_ivs.set("0")
-        self.preview_ivs.grid(column=1, row=11, sticky="w", padx=(80, 0))
+        self.preview_ivs.grid(column=1, row=8, sticky="w", padx=(80, 0))
 
         self.emulator_label = ttk.Label(
-            frame, text="GDB reads send continue when finished to resume gameplay."
+            frame,
+            text="Uses the Eden GDB guest-memory address space and resumes after reading.",
         )
-        self.emulator_label.grid(column=0, row=12, columnspan=3, sticky="w", pady=(8, 0))
-        self.refresh_emulators()
+        self.emulator_label.grid(column=0, row=9, columnspan=3, sticky="w", pady=(8, 0))
 
     @staticmethod
     def _build_unavailable_tab(frame: ttk.Frame, title: str) -> None:
@@ -301,71 +286,6 @@ class MainWindow(tk.Tk):
         except queue.Empty:
             pass
         self.after(100, self._drain_main_rng_updates)
-
-    def refresh_emulators(self) -> None:
-        processes = find_emulator_processes()
-        self.processes = processes
-        self.process.configure(
-            values=[f"{item.name} (PID {item.pid})" for item in processes]
-        )
-        if processes:
-            self.process.current(0)
-            self.emulator_label.config(text=f"Detected {len(processes)} emulator process(es)")
-        else:
-            self.process.set("")
-            self.emulator_label.config(text="No supported emulator process detected")
-
-    def read_live_seeds(self) -> None:
-        if not self.process.get():
-            messagebox.showerror("No emulator", "Start a supported emulator and refresh.")
-            return
-
-        try:
-            selected = self.processes[self.process.current()]
-            base = int(self.main_base.get().strip(), 16)
-            group_index = int(self.group_index.get())
-            with WindowsProcessMemory(selected.pid) as reader:
-                seeds = read_spawn_group_seeds(reader, base, group_index)
-        except (ValueError, OSError, RuntimeError) as error:
-            messagebox.showerror("Could not read PLA seeds", str(error))
-            return
-
-        lines = [
-            f"Spawn group {seeds.group_index} memory seed: {seeds.group_seed:016X}",
-            f"Non-zero generator seeds: {sum(seed != 0 for pair in seeds.spawn_pair_seeds for seed in pair)}/16",
-            "Experimental seed-derived previews (not encounter-table validated):",
-        ]
-        for pair_index, pair in enumerate(seeds.spawn_pair_seeds):
-            for member_index, generator_seed in enumerate(pair):
-                if generator_seed == 0:
-                    continue
-                try:
-                    preview = preview_spawn_from_generator_seed(
-                        generator_seed,
-                        rolls=int(self.preview_rolls.get()),
-                        guaranteed_ivs=int(self.preview_ivs.get()),
-                    )
-                except ValueError as error:
-                    messagebox.showerror("Could not preview spawn", str(error))
-                    return
-                pokemon = preview.pokemon
-                lines.extend(
-                    [
-                        f"Pair {pair_index}, spawn {member_index + 1}",
-                        f"  Generator seed: {preview.generator_seed:016X}",
-                        f"  Group seed:     {preview.group_seed:016X}",
-                        f"  Pokemon seed:   {preview.pokemon_seed:016X}",
-                        f"  EC / PID:       {pokemon.ec:08X} / {pokemon.pid:08X}",
-                        f"  IVs:            {'/'.join(map(str, pokemon.ivs))}",
-                        f"  Nature index:   {pokemon.nature}; shiny: {pokemon.shiny}",
-                    ]
-                )
-        if len(lines) == 3:
-            lines.append("No non-zero generator seeds were found in this group.")
-        lines.append(
-            "Species and area-specific encounter data are not resolved."
-        )
-        self._show_output(lines)
 
     def read_gdb_seeds(self) -> None:
         try:
