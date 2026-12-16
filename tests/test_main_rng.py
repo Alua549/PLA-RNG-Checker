@@ -22,19 +22,17 @@ def test_read_main_rng_state_resolves_111_pointer_chain():
     reader = FakeMemory()
     base = 0x80000000
     pointer1 = 0x100000000
-    pointer2 = 0x200000000
-    state_address = 0x300000000
+    state_address = 0x200000000
     reader.values[base + 0x42A7000] = pointer1
-    reader.values[pointer1 + 0xD8] = pointer2
-    reader.values[pointer2] = state_address
-    reader.values[state_address] = 0x1122334455667788
+    reader.values[pointer1 + 0xD8] = state_address
+    reader.values[state_address] = 0xBF19ED451379843
     reader.values[state_address + 8] = 0x8877665544332211
 
     state = read_main_rng_state(reader, base)
 
     assert state.address == state_address
     assert (state.state0, state.state1) == (
-        0x1122334455667788,
+        0xBF19ED451379843,
         0x8877665544332211,
     )
 
@@ -51,7 +49,7 @@ def test_read_main_rng_state_rejects_out_of_range_pointer_before_dereferencing()
     reader = FakeMemory()
     reader.values[0x80000000 + 0x42A7000] = 0xBF19ED451379843
 
-    with pytest.raises(RuntimeError, match="invalid pointer at step 1"):
+    with pytest.raises(RuntimeError, match="invalid address at step 1"):
         read_main_rng_state(reader, 0x80000000)
 
 
