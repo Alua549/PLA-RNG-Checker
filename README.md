@@ -19,6 +19,7 @@ outbreak, and spawner calculations from `pla-multi-checker`.
 - Fixed-seed Pokémon generation.
 - Emulator process discovery and memory reading on Windows.
 - Live PLA group and spawn-pair seed reads using verified PLA structure offsets.
+- Group, generator, and fixed Pokémon seed derivation with spawn previews.
 - A small Tk desktop interface for manual and emulator-assisted seeds.
 - Seed and group-spawn sample CLI.
 
@@ -50,3 +51,6 @@ emulator memory mapping, but their BDSP-specific signature cannot identify
 PLA's base automatically. The PLA offsets used after that base are based on
 [CaptureSight's Arceus structures](https://github.com/zaksabeast/CaptureSight/tree/main/libs/csight-core/src/arceus)
 and [`pla-multi-checker`](https://github.com/Andres-p8/pla-multi-checker).
+The [`pla-reverse`](https://github.com/lincoln-lm/pla-reverse) repository covers
+seed reversal/generation; it does not include emulator connection instructions
+or a memory signature for locating PLA's Main NSO base.

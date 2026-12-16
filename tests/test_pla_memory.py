@@ -2,6 +2,7 @@ import pytest
 
 from pla_rng.pla_memory import (
     SPAWN_GROUP_LIST_DATA_OFFSET,
+    SPAWN_GROUP_COUNT_OFFSET,
     SPAWN_GROUP_SEED_OFFSET,
     SPAWN_GROUP_SIZE,
     SPAWN_GROUP_LIST_OFFSET,
@@ -20,7 +21,7 @@ class FakeMemory:
         return self.values[address]
 
     def read_u32(self, address):
-        raise NotImplementedError
+        return self.values[address]
 
     def read_bytes(self, address, size):
         raise NotImplementedError
@@ -36,6 +37,7 @@ def test_read_spawn_group_seeds_resolves_plausible_pointer_chain():
 
     reader.values[main_base + SPAWN_SINGLETON_OFFSET] = singleton
     reader.values[singleton + SPAWN_GROUP_LIST_OFFSET] = group_list
+    reader.values[group_list + SPAWN_GROUP_COUNT_OFFSET] = 4 * SPAWN_GROUP_SIZE
     reader.values[group + SPAWN_GROUP_SEED_OFFSET] = 0x1122334455667788
     for pair_index in range(8):
         pair = group + pair_index * SPAWN_PAIR_SIZE
@@ -53,3 +55,16 @@ def test_read_spawn_group_seeds_resolves_plausible_pointer_chain():
 def test_read_spawn_group_seeds_rejects_invalid_inputs(base, group):
     with pytest.raises(ValueError):
         read_spawn_group_seeds(FakeMemory(), base, group)
+
+
+def test_read_spawn_group_seeds_rejects_group_not_in_current_map():
+    reader = FakeMemory()
+    main_base = 0x10000000
+    singleton = 0x20000000
+    group_list = 0x30000000
+    reader.values[main_base + SPAWN_SINGLETON_OFFSET] = singleton
+    reader.values[singleton + SPAWN_GROUP_LIST_OFFSET] = group_list
+    reader.values[group_list + SPAWN_GROUP_COUNT_OFFSET] = SPAWN_GROUP_SIZE
+
+    with pytest.raises(ValueError, match="not present"):
+        read_spawn_group_seeds(reader, main_base, 1)

@@ -2,7 +2,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from .emulators import WindowsProcessMemory, find_emulator_processes
-from .generation import generate_from_seed
+from .generation import generate_from_seed, preview_spawn_from_generator_seed
 from .pla_memory import read_spawn_group_seeds
 
 
@@ -10,7 +10,7 @@ class MainWindow(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("PLA-RNG-Checker")
-        self.geometry("620x620")
+        self.geometry("660x690")
         self.resizable(False, False)
 
         frame = ttk.Frame(self, padding=12)
@@ -59,10 +59,20 @@ class MainWindow(tk.Tk):
             column=0, row=9, columnspan=2, pady=(6, 0)
         )
 
+        ttk.Label(frame, text="Preview rolls / guaranteed IVs").grid(
+            column=0, row=10, sticky="w"
+        )
+        self.preview_rolls = ttk.Spinbox(frame, from_=1, to=100, width=5)
+        self.preview_rolls.set("1")
+        self.preview_rolls.grid(column=1, row=10, sticky="w", padx=(8, 0))
+        self.preview_ivs = ttk.Spinbox(frame, from_=0, to=6, width=5)
+        self.preview_ivs.set("0")
+        self.preview_ivs.grid(column=1, row=10, sticky="w", padx=(80, 0))
+
         self.emulator_label = ttk.Label(
             frame, text="Base address is emulator- and game-version-specific."
         )
-        self.emulator_label.grid(column=0, row=10, columnspan=3, sticky="w", pady=(8, 0))
+        self.emulator_label.grid(column=0, row=11, columnspan=3, sticky="w", pady=(8, 0))
         self.refresh_emulators()
 
     def refresh_emulators(self) -> None:
@@ -94,13 +104,36 @@ class MainWindow(tk.Tk):
             return
 
         lines = [
-            f"Group {seeds.group_index} seed: {seeds.group_seed:016X}",
-            "Spawn-pair seeds (first / second):",
+            f"Spawn group {seeds.group_index} memory seed: {seeds.group_seed:016X}",
+            "Live generator seeds and generated Pokemon:",
         ]
-        lines.extend(
-            f"{index}: {seed_a:016X} / {seed_b:016X}"
-            for index, (seed_a, seed_b) in enumerate(seeds.spawn_pair_seeds)
-        )
+        for pair_index, pair in enumerate(seeds.spawn_pair_seeds):
+            for member_index, generator_seed in enumerate(pair):
+                if generator_seed == 0:
+                    continue
+                try:
+                    preview = preview_spawn_from_generator_seed(
+                        generator_seed,
+                        rolls=int(self.preview_rolls.get()),
+                        guaranteed_ivs=int(self.preview_ivs.get()),
+                    )
+                except ValueError as error:
+                    messagebox.showerror("Could not preview spawn", str(error))
+                    return
+                pokemon = preview.pokemon
+                lines.extend(
+                    [
+                        f"Pair {pair_index}, spawn {member_index + 1}",
+                        f"  Generator seed: {preview.generator_seed:016X}",
+                        f"  Group seed:     {preview.group_seed:016X}",
+                        f"  Pokemon seed:   {preview.pokemon_seed:016X}",
+                        f"  EC / PID:       {pokemon.ec:08X} / {pokemon.pid:08X}",
+                        f"  IVs:            {'/'.join(map(str, pokemon.ivs))}",
+                        f"  Nature index:   {pokemon.nature}; shiny: {pokemon.shiny}",
+                    ]
+                )
+        if len(lines) == 2:
+            lines.append("No active spawn seeds were found for this group.")
         self.output.config(state="normal")
         self.output.delete("1.0", "end")
         self.output.insert("1.0", "\n".join(lines))
@@ -109,7 +142,12 @@ class MainWindow(tk.Tk):
     def generate(self) -> None:
         try:
             text = self.seed.get().strip().lower()
-            seed = int(text, 16 if text.startswith("0x") else 10)
+            if text.startswith("0x"):
+                seed = int(text, 16)
+            elif any(char in "abcdef" for char in text):
+                seed = int(text, 16)
+            else:
+                seed = int(text, 10)
             pokemon = generate_from_seed(
                 seed,
                 rolls=int(self.rolls.get()),

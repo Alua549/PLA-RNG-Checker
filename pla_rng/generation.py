@@ -1,6 +1,9 @@
 from dataclasses import dataclass
 
 from .rng import MASK32, Xoroshiro128Plus
+from .rng import MASK64
+
+XOROSHIRO_DEFAULT_STATE = 0x82A2B175229D6A5B
 
 
 @dataclass(frozen=True)
@@ -13,6 +16,38 @@ class PokemonData:
     nature: int
     shiny: bool
     square: bool
+
+
+@dataclass(frozen=True)
+class SpawnPreview:
+    generator_seed: int
+    group_seed: int
+    pokemon_seed: int
+    pokemon: PokemonData
+
+
+def preview_spawn_from_generator_seed(
+    generator_seed: int,
+    rolls: int = 1,
+    guaranteed_ivs: int = 0,
+    fixed_gender: bool = False,
+) -> SpawnPreview:
+    group_seed = (generator_seed - XOROSHIRO_DEFAULT_STATE) & MASK64
+    group_rng = Xoroshiro128Plus(group_seed)
+    if group_rng.next() != generator_seed:
+        raise ValueError("generator seed is outside the unsigned 64-bit range")
+
+    group_rng.next()
+    fixed_rng = Xoroshiro128Plus(generator_seed)
+    fixed_rng.next()
+    pokemon_seed = fixed_rng.next()
+    pokemon = generate_from_seed(
+        pokemon_seed,
+        rolls=rolls,
+        guaranteed_ivs=guaranteed_ivs,
+        fixed_gender=fixed_gender,
+    )
+    return SpawnPreview(generator_seed, group_seed, pokemon_seed, pokemon)
 
 
 def generate_from_seed(
