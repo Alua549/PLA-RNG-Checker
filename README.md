@@ -9,8 +9,9 @@ outbreak, and spawner calculations from `pla-multi-checker`.
 
 | Emulator | Status |
 | --- | --- |
+| Eden | GDB remote reader (`localhost:1234` by default), detects `main.nss` at runtime |
 | Ryujinx | Windows process reader; live seed read requires the Main NSO base |
-| Ryujinx forks (Sudachi, Eden, Suyu, Ruzu/RyuZux) | Windows process reader; live seed read requires the Main NSO base |
+| Ryujinx forks (Sudachi, Suyu, Ruzu/RyuZux) | Windows process reader; live seed read requires the Main NSO base |
 | Manual seed input | Available |
 
 ## Current features
@@ -19,6 +20,7 @@ outbreak, and spawner calculations from `pla-multi-checker`.
 - Fixed-seed Pokémon generation.
 - Emulator process discovery and memory reading on Windows.
 - Live PLA group and spawn-pair seed reads using verified PLA structure offsets.
+- Automatic `main.nss` base detection and live reads via Eden's GDB remote server.
 - Group, generator, and fixed Pokémon seed derivation with spawn previews.
 - A small Tk desktop interface for manual and emulator-assisted seeds.
 - Seed and group-spawn sample CLI.
@@ -44,13 +46,12 @@ python -m pla_rng.cli --seed 0
 - `pla_rng/game_profiles.py`: version-specific addresses and pointer profiles.
 - `pla_rng/gui.py`: desktop interface.
 
-Address profiles must be verified for each PLA build and emulator because
-memory layouts differ between releases. In the GUI, enter the process address
-of PLA's Main NSO base in hexadecimal. The BDSP Lua scripts identify the
-emulator memory mapping, but their BDSP-specific signature cannot identify
-PLA's base automatically. The PLA offsets used after that base are based on
+The Eden GDB reader connects to `localhost:1234`, issues the monitor command
+`get info` to find the current `main.nss` base, then reads PLA guest memory
+directly. Disconnect the interactive GDB client first if Eden only permits one
+GDB connection at a time. The PLA offsets used after that base are based on
 [CaptureSight's Arceus structures](https://github.com/zaksabeast/CaptureSight/tree/main/libs/csight-core/src/arceus)
 and [`pla-multi-checker`](https://github.com/Andres-p8/pla-multi-checker).
 The [`pla-reverse`](https://github.com/lincoln-lm/pla-reverse) repository covers
 seed reversal/generation; it does not include emulator connection instructions
-or a memory signature for locating PLA's Main NSO base.
+or an emulator reader.

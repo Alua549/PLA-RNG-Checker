@@ -2,6 +2,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from .emulators import WindowsProcessMemory, find_emulator_processes
+from .gdb_remote import GdbRemoteMemory
 from .generation import generate_from_seed, preview_spawn_from_generator_seed
 from .pla_memory import read_spawn_group_seeds
 
@@ -10,7 +11,7 @@ class MainWindow(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("PLA-RNG-Checker")
-        self.geometry("660x690")
+        self.geometry("700x740")
         self.resizable(False, False)
 
         frame = ttk.Frame(self, padding=12)
@@ -59,20 +60,32 @@ class MainWindow(tk.Tk):
             column=0, row=9, columnspan=2, pady=(6, 0)
         )
 
+        ttk.Separator(frame).grid(column=0, row=10, columnspan=3, sticky="ew", pady=8)
+        ttk.Label(frame, text="Eden GDB host / port").grid(column=0, row=11, sticky="w")
+        self.gdb_host = ttk.Entry(frame, width=18)
+        self.gdb_host.insert(0, "127.0.0.1")
+        self.gdb_host.grid(column=1, row=11, sticky="w", padx=(8, 0))
+        self.gdb_port = ttk.Entry(frame, width=8)
+        self.gdb_port.insert(0, "1234")
+        self.gdb_port.grid(column=1, row=11, sticky="w", padx=(160, 0))
+        ttk.Button(frame, text="Auto-read through GDB", command=self.read_gdb_seeds).grid(
+            column=0, row=12, columnspan=2, pady=(6, 0)
+        )
+
         ttk.Label(frame, text="Preview rolls / guaranteed IVs").grid(
-            column=0, row=10, sticky="w"
+            column=0, row=13, sticky="w"
         )
         self.preview_rolls = ttk.Spinbox(frame, from_=1, to=100, width=5)
         self.preview_rolls.set("1")
-        self.preview_rolls.grid(column=1, row=10, sticky="w", padx=(8, 0))
+        self.preview_rolls.grid(column=1, row=13, sticky="w", padx=(8, 0))
         self.preview_ivs = ttk.Spinbox(frame, from_=0, to=6, width=5)
         self.preview_ivs.set("0")
-        self.preview_ivs.grid(column=1, row=10, sticky="w", padx=(80, 0))
+        self.preview_ivs.grid(column=1, row=13, sticky="w", padx=(80, 0))
 
         self.emulator_label = ttk.Label(
-            frame, text="Base address is emulator- and game-version-specific."
+            frame, text="GDB auto-read needs the GDB client disconnected from Eden."
         )
-        self.emulator_label.grid(column=0, row=11, columnspan=3, sticky="w", pady=(8, 0))
+        self.emulator_label.grid(column=0, row=14, columnspan=3, sticky="w", pady=(8, 0))
         self.refresh_emulators()
 
     def refresh_emulators(self) -> None:
@@ -134,6 +147,55 @@ class MainWindow(tk.Tk):
                 )
         if len(lines) == 2:
             lines.append("No active spawn seeds were found for this group.")
+        self._show_output(lines)
+
+    def read_gdb_seeds(self) -> None:
+        try:
+            host = self.gdb_host.get().strip()
+            port = int(self.gdb_port.get())
+            group_index = int(self.group_index.get())
+            with GdbRemoteMemory(host, port) as reader:
+                main_base = reader.read_main_nso_base()
+                seeds = read_spawn_group_seeds(reader, main_base, group_index)
+        except (ValueError, OSError, RuntimeError) as error:
+            messagebox.showerror("Could not read Eden through GDB", str(error))
+            return
+
+        lines = [
+            f"main.nss base: 0x{main_base:X}",
+            f"Spawn group {seeds.group_index} memory seed: {seeds.group_seed:016X}",
+            "Live generator seeds and generated Pokemon:",
+        ]
+        for pair_index, pair in enumerate(seeds.spawn_pair_seeds):
+            for member_index, generator_seed in enumerate(pair):
+                if generator_seed == 0:
+                    continue
+                try:
+                    preview = preview_spawn_from_generator_seed(
+                        generator_seed,
+                        rolls=int(self.preview_rolls.get()),
+                        guaranteed_ivs=int(self.preview_ivs.get()),
+                    )
+                except ValueError as error:
+                    messagebox.showerror("Could not preview spawn", str(error))
+                    return
+                pokemon = preview.pokemon
+                lines.extend(
+                    [
+                        f"Pair {pair_index}, spawn {member_index + 1}",
+                        f"  Generator seed: {preview.generator_seed:016X}",
+                        f"  Group seed:     {preview.group_seed:016X}",
+                        f"  Pokemon seed:   {preview.pokemon_seed:016X}",
+                        f"  EC / PID:       {pokemon.ec:08X} / {pokemon.pid:08X}",
+                        f"  IVs:            {'/'.join(map(str, pokemon.ivs))}",
+                        f"  Nature index:   {pokemon.nature}; shiny: {pokemon.shiny}",
+                    ]
+                )
+        if len(lines) == 3:
+            lines.append("No active spawn seeds were found for this group.")
+        self._show_output(lines)
+
+    def _show_output(self, lines: list[str]) -> None:
         self.output.config(state="normal")
         self.output.delete("1.0", "end")
         self.output.insert("1.0", "\n".join(lines))
