@@ -5,6 +5,8 @@ from .rng import Xoroshiro128Plus
 
 MAIN_RNG_POINTER_OFFSETS_1_1_1 = (0x42A7000, 0xD8, 0x0)
 DEFAULT_ADVANCE_LIMIT = 100_000
+MIN_GUEST_ADDRESS = 0x10000
+MAX_GUEST_ADDRESS = (1 << 39) - 1
 
 
 @dataclass(frozen=True)
@@ -19,12 +21,31 @@ def read_main_rng_state(reader: MemoryReader, main_nso_base: int) -> MainRngStat
         raise ValueError("main NSO base must be a positive address")
 
     pointer = main_nso_base
-    for offset in MAIN_RNG_POINTER_OFFSETS_1_1_1:
-        pointer = reader.read_u64(pointer + offset)
+    for step, offset in enumerate(MAIN_RNG_POINTER_OFFSETS_1_1_1, start=1):
+        read_address = pointer + offset
+        if not MIN_GUEST_ADDRESS <= read_address <= MAX_GUEST_ADDRESS - 7:
+            raise RuntimeError(
+                f"Main RNG pointer chain read address at step {step} is outside "
+                f"Eden guest memory: 0x{read_address:X}"
+            )
+
+        pointer = reader.read_u64(read_address)
         if pointer == 0:
             raise RuntimeError(
                 "PLA Main RNG pointer is null; verify that the game is running "
                 "version 1.1.1"
+            )
+        if not MIN_GUEST_ADDRESS <= pointer <= MAX_GUEST_ADDRESS - 15:
+            raise RuntimeError(
+                f"Main RNG pointer chain produced an invalid pointer at step "
+                f"{step} (offset 0x{offset:X}): 0x{pointer:X}. Verify the "
+                "PLA version is 1.1.1 and the main.nss base is correct."
+            )
+        if pointer % 8:
+            raise RuntimeError(
+                f"Main RNG pointer at step {step} is not 8-byte aligned: "
+                f"0x{pointer:X}. Verify the PLA version is 1.1.1 and the "
+                "main.nss base is correct."
             )
 
     return MainRngState(

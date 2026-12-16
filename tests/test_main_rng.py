@@ -47,6 +47,14 @@ def test_read_main_rng_state_rejects_null_pointer():
         read_main_rng_state(reader, 0x80000000)
 
 
+def test_read_main_rng_state_rejects_out_of_range_pointer_before_dereferencing():
+    reader = FakeMemory()
+    reader.values[0x80000000 + 0x42A7000] = 0xBF19ED451379843
+
+    with pytest.raises(RuntimeError, match="invalid pointer at step 1"):
+        read_main_rng_state(reader, 0x80000000)
+
+
 def test_count_advances_returns_exact_distance_or_unresolved():
     initial = (0x123456789ABCDEF0, 0x0FEDCBA987654321)
     rng = Xoroshiro128Plus(*initial)
