@@ -41,9 +41,12 @@ predict species; the previews are not validated against area-specific
 encounters. The live-seed output is scrollable and reports the number of
 non-zero seeds among the group's 16 slots.
 
-The GUI separates Main RNG, Spawners, MO, and MMO into tabs. Main RNG
-monitoring follows ParLiAment's PLA 1.1.1 pointer chain and samples the two
-Xoroshiro state words through Eden's GDB server. Each sample briefly pauses the
+The GUI separates Main RNG, Spawners, MO, and MMO into tabs. The MMO tab can
+inspect an exported `mmo.bin` block, showing recognized areas, active status,
+and per-spawner table identifiers, seeds, and counts. Encounter-table lookup
+and Pokémon predictions are not implemented yet. MO remains a placeholder.
+Main RNG monitoring follows ParLiAment's PLA 1.1.1 pointer chain and samples
+the two Xoroshiro state words through Eden's GDB server. Each sample briefly pauses the
 emulator while memory is read, then resumes it; this is experimental and may
 not work on other game versions. Advance counts are searched up to 100,000
 between samples. MO and MMO tabs are placeholders until their encounter tables
@@ -65,6 +68,7 @@ python -m pla_rng.cli --seed 0
 
 - `pla_rng/rng.py`: RNG algorithms shared by every supported feature.
 - `pla_rng/generation.py`: fixed-seed Pokémon generation.
+- `pla_rng/mmo_data.py`: exported MMO block parsing and area/spawner metadata.
 - `pla_rng/memory.py`: emulator-independent memory read interface.
 - `pla_rng/emulators.py`: Windows process discovery and memory adapters.
 - `pla_rng/game_profiles.py`: version-specific addresses and pointer profiles.
@@ -94,6 +98,9 @@ or an emulator reader.
 - [`pla-reverse-gui`](https://github.com/lincoln-lm/pla-reverse-gui) provided
   references for Hisui area coverage, spawner categories, encounter-table
   selection, and the per-spawner RNG flow.
+- [`PermuteMMO`](https://github.com/kwsch/PermuteMMO) informed the exported MMO
+  block layout, area hashes, and per-spawner seed/table fields used by the MMO
+  block inspector. Its implementation and encounter data are not copied.
 - [`ParLiAment`](https://github.com/LegoFigure11/ParLiAment) provided a
   reference for reading the Main RNG state and the PLA 1.1.1 pointer chain.
   Its sys-botbase connection is not used by this project's Eden GDB reader.

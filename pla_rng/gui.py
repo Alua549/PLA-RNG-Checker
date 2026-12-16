@@ -1,11 +1,12 @@
 import queue
 import threading
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from .gdb_remote import GdbRemoteMemory
 from .generation import generate_from_seed, preview_spawn_from_generator_seed
 from .main_rng import DEFAULT_ADVANCE_LIMIT, count_advances, read_main_rng_state
+from .mmo_data import MMO_BLOCK_SIZE, parse_mmo_block
 from .pla_memory import read_spawn_group_seeds
 
 
@@ -51,7 +52,7 @@ class MainWindow(tk.Tk):
         self._build_main_rng_tab(main_tab)
         self._build_spawner_tab(spawner_tab)
         self._build_unavailable_tab(mo_tab, "MO (Mass Outbreaks)")
-        self._build_unavailable_tab(mmo_tab, "MMO (Massive Mass Outbreaks)")
+        self._build_mmo_tab(mmo_tab)
         self.main_rng_updates = queue.Queue()
         self.main_rng_stop = None
         self.main_rng_thread = None
@@ -180,6 +181,89 @@ class MainWindow(tk.Tk):
             wraplength=700,
             justify="left",
         ).pack(anchor="nw")
+
+    def _build_mmo_tab(self, frame: ttk.Frame) -> None:
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(2, weight=1)
+        ttk.Label(
+            frame,
+            text=(
+                "Inspect an MMO block exported as mmo.bin. This reads area and "
+                "spawner parameters; species predictions are not implemented yet."
+            ),
+            wraplength=700,
+            justify="left",
+        ).grid(row=0, column=0, sticky="w", pady=(0, 8))
+        ttk.Button(
+            frame,
+            text="Open mmo.bin",
+            command=self.open_mmo_block,
+        ).grid(row=1, column=0, sticky="w", pady=(0, 8))
+        self.mmo_output = tk.Text(frame, height=20, width=80, state="disabled")
+        self.mmo_output.grid(row=2, column=0, sticky="nsew")
+        scrollbar = ttk.Scrollbar(
+            frame, orient="vertical", command=self.mmo_output.yview
+        )
+        scrollbar.grid(row=2, column=1, sticky="ns")
+        self.mmo_output.configure(yscrollcommand=scrollbar.set)
+
+    def open_mmo_block(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Open exported MMO block",
+            filetypes=(("MMO block", "*.bin"), ("All files", "*.*")),
+        )
+        if not path:
+            return
+
+        try:
+            with open(path, "rb") as block_file:
+                data = block_file.read()
+            areas = parse_mmo_block(data)
+        except (OSError, ValueError) as error:
+            messagebox.showerror("Could not read MMO block", str(error))
+            return
+
+        lines = [f"File: {path}", f"Block size: {len(data):#x} bytes"]
+        for area_index, area in enumerate(areas):
+            lines.extend(
+                [
+                    "",
+                    f"Area {area_index}: {area.name}",
+                    f"  Hash: 0x{area.area_hash:016X}; active: {'yes' if area.active else 'no'}",
+                ]
+            )
+            present_spawners = [
+                spawner for spawner in area.spawners if spawner.has_base_table
+            ]
+            lines.append(f"  Spawners with base tables: {len(present_spawners)}/20")
+            for spawner in present_spawners:
+                lines.extend(
+                    [
+                        f"  Spawner {spawner.index + 1}:",
+                        (
+                            "    Species/form: "
+                            f"{spawner.display_species}/{spawner.display_form}; "
+                            f"status: {spawner.status}"
+                        ),
+                        (
+                            f"    Base/bonus tables: 0x{spawner.base_table:016X} / "
+                            f"0x{spawner.bonus_table:016X}"
+                        ),
+                        (
+                            f"    Group/count/Aguav seeds: {spawner.group_seed:016X} / "
+                            f"{spawner.count_seed:016X} / {spawner.aguav_seed:016X}"
+                        ),
+                        (
+                            f"    Base/bonus/spawned counts: {spawner.base_count} / "
+                            f"{spawner.bonus_count} / {spawner.spawned_count}"
+                        ),
+                    ]
+                )
+
+        self.mmo_output.configure(state="normal")
+        self.mmo_output.delete("1.0", "end")
+        self.mmo_output.insert("1.0", "\n".join(lines))
+        self.mmo_output.configure(state="disabled")
 
     def start_main_rng_monitor(self) -> None:
         if self.main_rng_thread is not None and self.main_rng_thread.is_alive():
