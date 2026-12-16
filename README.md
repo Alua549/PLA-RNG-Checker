@@ -49,7 +49,8 @@ python -m pla_rng.cli --seed 0
 The Eden GDB reader connects to `localhost:1234`, issues the monitor command
 `get info` to find the current `main.nss` base, then reads PLA guest memory
 directly. Disconnect the interactive GDB client first if Eden only permits one
-GDB connection at a time. The PLA offsets used after that base are based on
+GDB connection at a time. After a memory read, it sends the standard GDB
+continue command so gameplay resumes. The PLA offsets used after that base are based on
 [CaptureSight's Arceus structures](https://github.com/zaksabeast/CaptureSight/tree/main/libs/csight-core/src/arceus)
 and [`pla-multi-checker`](https://github.com/Andres-p8/pla-multi-checker).
 The [`pla-reverse`](https://github.com/lincoln-lm/pla-reverse) repository covers

@@ -83,7 +83,7 @@ class MainWindow(tk.Tk):
         self.preview_ivs.grid(column=1, row=13, sticky="w", padx=(80, 0))
 
         self.emulator_label = ttk.Label(
-            frame, text="GDB auto-read needs the GDB client disconnected from Eden."
+            frame, text="GDB reads send continue when finished to resume gameplay."
         )
         self.emulator_label.grid(column=0, row=14, columnspan=3, sticky="w", pady=(8, 0))
         self.refresh_emulators()

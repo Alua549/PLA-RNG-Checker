@@ -14,6 +14,7 @@ class FakeGdbSocket:
     def __init__(self):
         self.pending = bytearray()
         self.closed = False
+        self.resumed = False
         self.direct_monitor_hex = None
 
     def settimeout(self, _timeout):
@@ -38,6 +39,9 @@ class FakeGdbSocket:
             self.pending.extend(b"+" + _packet(b"E0E0848411000000"))
         elif command == b"m1000,8":
             self.pending.extend(b"+" + _packet(b"E01"))
+        elif command == b"c":
+            self.resumed = True
+            self.pending.extend(b"+")
         else:
             raise AssertionError(f"Unexpected GDB command {command!r}")
 
@@ -96,6 +100,7 @@ def test_memory_reader_accepts_valid_bytes_starting_with_error_letter(monkeypatc
         value = reader.read_u64(0x851E0EE0)
 
     assert value == 0x000000118484E0E0
+    assert fake_socket.resumed
 
 
 def test_memory_reader_still_recognizes_gdb_error_packets(monkeypatch):
@@ -105,3 +110,4 @@ def test_memory_reader_still_recognizes_gdb_error_packets(monkeypatch):
     with GdbRemoteMemory() as reader:
         with pytest.raises(GdbRemoteError, match="GDB memory read failed"):
             reader.read_u64(0x1000)
+    assert fake_socket.resumed

@@ -24,11 +24,31 @@ class GdbRemoteMemory(MemoryReader):
         self.socket = socket.create_connection((host, port), timeout=timeout)
         self.socket.settimeout(timeout)
         self._pending = deque()
+        self._needs_resume = False
 
     def close(self) -> None:
         if self.socket is not None:
-            self.socket.close()
-            self.socket = None
+            try:
+                if self._needs_resume:
+                    self._resume_target()
+            finally:
+                self.socket.close()
+                self.socket = None
+
+    def _resume_target(self) -> None:
+        frame = b"$c#63"
+        for attempt in range(3):
+            self.socket.sendall(frame)
+            response = self._read_byte()
+            if response == b"+":
+                self._needs_resume = False
+                return
+            if response == b"-" and attempt < 2:
+                continue
+            raise GdbRemoteError(
+                f"Eden did not acknowledge the GDB continue command: {response!r}"
+            )
+        raise GdbRemoteError("Eden rejected the GDB continue command")
 
     def __enter__(self):
         return self
@@ -147,6 +167,7 @@ class GdbRemoteMemory(MemoryReader):
         if address < 0 or size <= 0:
             raise ValueError("address must be non-negative and size must be positive")
 
+        self._needs_resume = True
         responses = self._command(f"m{address:x},{size:x}".encode("ascii"))
         if len(responses) != 1:
             raise GdbRemoteError("Unexpected multi-packet memory-read response")
