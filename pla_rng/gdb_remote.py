@@ -45,26 +45,32 @@ class GdbRemoteMemory(MemoryReader):
         return bytes((self._pending.popleft(),))
 
     def _read_packet(self) -> bytes:
-        while self._read_byte() != b"$":
-            pass
-
-        payload = bytearray()
         while True:
-            current = self._read_byte()
-            if current == b"#":
-                break
-            payload.extend(current)
+            while self._read_byte() != b"$":
+                pass
 
-        checksum = self._read_byte() + self._read_byte()
-        try:
+            payload = bytearray()
+            while True:
+                current = self._read_byte()
+                if current == b"#":
+                    break
+                payload.extend(current)
+
+            checksum = self._read_byte() + self._read_byte()
+            if (
+                len(checksum) != 2
+                or re.fullmatch(b"[0-9A-Fa-f]{2}", checksum) is None
+            ):
+                self.socket.sendall(b"-")
+                continue
+
             expected = int(checksum, 16)
-        except ValueError as error:
-            raise GdbRemoteError("Malformed GDB response checksum") from error
-        if sum(payload) & 0xFF != expected:
-            self.socket.sendall(b"-")
-            raise GdbRemoteError("GDB response checksum mismatch")
-        self.socket.sendall(b"+")
-        return bytes(payload)
+            if sum(payload) & 0xFF != expected:
+                self.socket.sendall(b"-")
+                continue
+
+            self.socket.sendall(b"+")
+            return bytes(payload)
 
     def _command(self, command: bytes) -> list[bytes]:
         checksum = sum(command) & 0xFF
@@ -111,8 +117,19 @@ class GdbRemoteMemory(MemoryReader):
                 continue
             if response.startswith(b"E"):
                 raise GdbRemoteError(
-                    f"GDB monitor command failed: {response.decode('ascii', 'replace')}"
+                    f"GDB monitor command failed: "
+                    f"{response.decode('ascii', 'replace')}"
                 )
+            if (
+                len(response) > 0
+                and len(response) % 2 == 0
+                and re.fullmatch(b"[0-9A-Fa-f]+", response)
+            ):
+                try:
+                    output.extend(bytes.fromhex(response.decode("ascii")))
+                except (UnicodeDecodeError, ValueError) as error:
+                    raise GdbRemoteError("Malformed hexadecimal monitor output") from error
+                continue
             raise GdbRemoteError(
                 f"Unexpected monitor response: {response.decode('ascii', 'replace')}"
             )

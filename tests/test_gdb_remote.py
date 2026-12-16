@@ -1,6 +1,8 @@
 import socket
 
-from pla_rng.gdb_remote import GdbRemoteMemory
+import pytest
+
+from pla_rng.gdb_remote import GdbRemoteError, GdbRemoteMemory
 from pla_rng.pla_memory import SPAWN_SINGLETON_OFFSET
 
 
@@ -12,6 +14,7 @@ class FakeGdbSocket:
     def __init__(self):
         self.pending = bytearray()
         self.closed = False
+        self.direct_monitor_hex = None
 
     def settimeout(self, _timeout):
         pass
@@ -25,9 +28,12 @@ class FakeGdbSocket:
         if command.startswith(b"qRcmd,"):
             monitor_command = bytes.fromhex(command[6:].decode())
             assert monitor_command == b"get info"
-            output = b"Modules:\n  0x0080f3a000 - 0x008528afff main.nss\n"
-            self.pending.extend(b"+" + _packet(b"O" + output.hex().encode()))
-            self.pending.extend(_packet(b"OK"))
+            if self.direct_monitor_hex is not None:
+                self.pending.extend(b"+" + _packet(self.direct_monitor_hex))
+            else:
+                output = b"Modules:\n  0x0080f3a000 - 0x008528afff main.nss\n"
+                self.pending.extend(b"+" + _packet(b"O" + output.hex().encode()))
+                self.pending.extend(_packet(b"OK"))
         elif command == b"m851e0ee0,8":
             self.pending.extend(b"+" + _packet(bytes.fromhex("e0e0848411000000").hex().encode()))
         else:
@@ -53,3 +59,28 @@ def test_gdb_reader_detects_main_and_reads_emulated_memory(monkeypatch):
     assert main_base == 0x0080F3A000
     assert spawn_singleton == 0x118484E0E0
     assert fake_socket.closed
+
+
+def test_gdb_reader_accepts_direct_hex_monitor_output(monkeypatch):
+    fake_socket = FakeGdbSocket()
+    fake_socket.direct_monitor_hex = (
+        b"4d6f64756c65733a0a202030783038303f332e0000"
+    )
+    monkeypatch.setattr(socket, "create_connection", lambda *_args, **_kwargs: fake_socket)
+
+    reader = GdbRemoteMemory()
+    output = reader.monitor("get info")
+    reader.close()
+
+    assert "Modules:" in output
+
+
+def test_monitor_treats_hex_prefixed_error_as_error(monkeypatch):
+    fake_socket = FakeGdbSocket()
+    fake_socket.direct_monitor_hex = b"E01"
+    monkeypatch.setattr(socket, "create_connection", lambda *_args, **_kwargs: fake_socket)
+
+    reader = GdbRemoteMemory()
+    with pytest.raises(GdbRemoteError, match="GDB monitor command failed"):
+        reader.monitor("get info")
+    reader.close()
