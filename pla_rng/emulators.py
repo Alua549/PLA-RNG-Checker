@@ -18,6 +18,7 @@ PROCESS_NAMES = (
     "suyu.exe",
     "ruzux.exe",
     "ruzu.exe",
+    "ryuzux.exe",
 )
 
 
@@ -38,7 +39,7 @@ def find_emulator_processes() -> list[EmulatorProcess]:
             ("dwSize", wintypes.DWORD),
             ("cntUsage", wintypes.DWORD),
             ("th32ProcessID", wintypes.DWORD),
-            ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+            ("th32DefaultHeapID", ctypes.c_size_t),
             ("th32ModuleID", wintypes.DWORD),
             ("cntThreads", wintypes.DWORD),
             ("th32ParentProcessID", wintypes.DWORD),
@@ -110,16 +111,22 @@ class WindowsProcessMemory(MemoryReader):
         self.kernel32.ReadProcessMemory.restype = wintypes.BOOL
         self.kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
         self.kernel32.CloseHandle.restype = wintypes.BOOL
+        ctypes.set_last_error(0)
         self.handle = self.kernel32.OpenProcess(self.PROCESS_VM_READ, False, pid)
         if not self.handle:
-            raise PermissionError(
-                f"Could not open emulator process {pid}. Run as administrator if required."
-            )
+            error = ctypes.get_last_error()
+            raise ctypes.WinError(error)
 
     def close(self) -> None:
         if getattr(self, "handle", None):
             self.kernel32.CloseHandle(self.handle)
             self.handle = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
 
     def read_bytes(self, address: int, size: int) -> bytes:
         buffer = ctypes.create_string_buffer(size)

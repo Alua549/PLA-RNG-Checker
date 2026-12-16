@@ -1,15 +1,16 @@
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
-from .emulators import find_emulator_processes
+from .emulators import WindowsProcessMemory, find_emulator_processes
 from .generation import generate_from_seed
+from .pla_memory import read_spawn_group_seeds
 
 
 class MainWindow(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("PLA-RNG-Checker")
-        self.geometry("520x420")
+        self.geometry("620x620")
         self.resizable(False, False)
 
         frame = ttk.Frame(self, padding=12)
@@ -39,26 +40,84 @@ class MainWindow(tk.Tk):
         self.output = tk.Text(frame, height=16, width=58, state="disabled")
         self.output.grid(column=0, row=4, columnspan=2, pady=(8, 0))
 
-        self.emulator_label = ttk.Label(frame, text="")
-        self.emulator_label.grid(column=0, row=5, columnspan=2, sticky="w", pady=(8, 0))
+        ttk.Separator(frame).grid(column=0, row=5, columnspan=2, sticky="ew", pady=8)
+        ttk.Label(frame, text="Emulator process").grid(column=0, row=6, sticky="w")
+        self.process = ttk.Combobox(frame, state="readonly", width=28)
+        self.process.grid(column=1, row=6, sticky="ew", padx=(8, 0))
+        ttk.Button(frame, text="Refresh", command=self.refresh_emulators).grid(
+            column=2, row=6, padx=(4, 0)
+        )
+
+        ttk.Label(frame, text="Main NSO base (hex)").grid(column=0, row=7, sticky="w")
+        self.main_base = ttk.Entry(frame, width=30)
+        self.main_base.grid(column=1, row=7, sticky="ew", padx=(8, 0), pady=4)
+        ttk.Label(frame, text="Spawn group").grid(column=0, row=8, sticky="w")
+        self.group_index = ttk.Spinbox(frame, from_=0, to=511, width=10)
+        self.group_index.set("0")
+        self.group_index.grid(column=1, row=8, sticky="w", padx=(8, 0))
+        ttk.Button(frame, text="Read live seeds", command=self.read_live_seeds).grid(
+            column=0, row=9, columnspan=2, pady=(6, 0)
+        )
+
+        self.emulator_label = ttk.Label(
+            frame, text="Base address is emulator- and game-version-specific."
+        )
+        self.emulator_label.grid(column=0, row=10, columnspan=3, sticky="w", pady=(8, 0))
         self.refresh_emulators()
 
     def refresh_emulators(self) -> None:
         processes = find_emulator_processes()
+        self.processes = processes
+        self.process.configure(
+            values=[f"{item.name} (PID {item.pid})" for item in processes]
+        )
         if processes:
-            names = ", ".join(f"{p.name} ({p.pid})" for p in processes)
-            self.emulator_label.config(text=f"Detected: {names}")
+            self.process.current(0)
+            self.emulator_label.config(text=f"Detected {len(processes)} emulator process(es)")
         else:
+            self.process.set("")
             self.emulator_label.config(text="No supported emulator process detected")
 
-    def generate(self) -> None:
-        text = self.seed.get().strip().lower()
-        seed = int(text, 16 if text.startswith("0x") else 10)
-        pokemon = generate_from_seed(
-            seed,
-            rolls=int(self.rolls.get()),
-            guaranteed_ivs=int(self.ivs.get()),
+    def read_live_seeds(self) -> None:
+        if not self.process.get():
+            messagebox.showerror("No emulator", "Start a supported emulator and refresh.")
+            return
+
+        try:
+            selected = self.processes[self.process.current()]
+            base = int(self.main_base.get().strip(), 16)
+            group_index = int(self.group_index.get())
+            with WindowsProcessMemory(selected.pid) as reader:
+                seeds = read_spawn_group_seeds(reader, base, group_index)
+        except (ValueError, OSError, RuntimeError) as error:
+            messagebox.showerror("Could not read PLA seeds", str(error))
+            return
+
+        lines = [
+            f"Group {seeds.group_index} seed: {seeds.group_seed:016X}",
+            "Spawn-pair seeds (first / second):",
+        ]
+        lines.extend(
+            f"{index}: {seed_a:016X} / {seed_b:016X}"
+            for index, (seed_a, seed_b) in enumerate(seeds.spawn_pair_seeds)
         )
+        self.output.config(state="normal")
+        self.output.delete("1.0", "end")
+        self.output.insert("1.0", "\n".join(lines))
+        self.output.config(state="disabled")
+
+    def generate(self) -> None:
+        try:
+            text = self.seed.get().strip().lower()
+            seed = int(text, 16 if text.startswith("0x") else 10)
+            pokemon = generate_from_seed(
+                seed,
+                rolls=int(self.rolls.get()),
+                guaranteed_ivs=int(self.ivs.get()),
+            )
+        except ValueError as error:
+            messagebox.showerror("Invalid input", str(error))
+            return
 
         lines = [
             f"Seed: {seed:016X}",

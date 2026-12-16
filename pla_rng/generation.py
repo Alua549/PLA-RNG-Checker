@@ -21,6 +21,11 @@ def generate_from_seed(
     guaranteed_ivs: int = 0,
     fixed_gender: bool = False,
 ) -> PokemonData:
+    if rolls < 1:
+        raise ValueError("rolls must be at least 1")
+    if not 0 <= guaranteed_ivs <= 6:
+        raise ValueError("guaranteed_ivs must be between 0 and 6")
+
     rng = Xoroshiro128Plus(seed)
     ec = rng.next_u32()
     sidtid = rng.next_u32()
@@ -28,7 +33,7 @@ def generate_from_seed(
     shiny = False
     square = False
 
-    for _ in range(max(0, rolls)):
+    for _ in range(rolls):
         pid = rng.next_u32()
         shiny_value = (
             (pid >> 16)
@@ -42,7 +47,7 @@ def generate_from_seed(
             break
 
     ivs = [-1] * 6
-    for _ in range(min(max(0, guaranteed_ivs), 6)):
+    for _ in range(guaranteed_ivs):
         index = rng.rand(6)
         while ivs[index] != -1:
             index = rng.rand(6)
