@@ -151,21 +151,21 @@ class GdbRemoteMemory(MemoryReader):
         if len(responses) != 1:
             raise GdbRemoteError("Unexpected multi-packet memory-read response")
         response = responses[0]
-        if response.startswith(b"E"):
+        if re.fullmatch(b"E[0-9A-Fa-f]{2}", response):
             raise GdbRemoteError(
                 f"GDB memory read failed at 0x{address:X}: "
                 f"{response.decode('ascii', 'replace')}"
+            )
+
+        if len(response) != size * 2 or re.fullmatch(b"[0-9A-Fa-f]+", response) is None:
+            raise GdbRemoteError(
+                f"Invalid GDB memory-read response at 0x{address:X}"
             )
 
         try:
             data = bytes.fromhex(response.decode("ascii"))
         except (UnicodeDecodeError, ValueError) as error:
             raise GdbRemoteError("Malformed GDB memory-read response") from error
-        if len(data) != size:
-            raise GdbRemoteError(
-                f"Partial GDB memory read at 0x{address:X}: "
-                f"requested {size} bytes, received {len(data)}"
-            )
         return data
 
     def read_u32(self, address: int) -> int:

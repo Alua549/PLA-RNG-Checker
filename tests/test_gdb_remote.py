@@ -35,7 +35,9 @@ class FakeGdbSocket:
                 self.pending.extend(b"+" + _packet(b"O" + output.hex().encode()))
                 self.pending.extend(_packet(b"OK"))
         elif command == b"m851e0ee0,8":
-            self.pending.extend(b"+" + _packet(bytes.fromhex("e0e0848411000000").hex().encode()))
+            self.pending.extend(b"+" + _packet(b"E0E0848411000000"))
+        elif command == b"m1000,8":
+            self.pending.extend(b"+" + _packet(b"E01"))
         else:
             raise AssertionError(f"Unexpected GDB command {command!r}")
 
@@ -84,3 +86,22 @@ def test_monitor_treats_hex_prefixed_error_as_error(monkeypatch):
     with pytest.raises(GdbRemoteError, match="GDB monitor command failed"):
         reader.monitor("get info")
     reader.close()
+
+
+def test_memory_reader_accepts_valid_bytes_starting_with_error_letter(monkeypatch):
+    fake_socket = FakeGdbSocket()
+    monkeypatch.setattr(socket, "create_connection", lambda *_args, **_kwargs: fake_socket)
+
+    with GdbRemoteMemory() as reader:
+        value = reader.read_u64(0x851E0EE0)
+
+    assert value == 0x000000118484E0E0
+
+
+def test_memory_reader_still_recognizes_gdb_error_packets(monkeypatch):
+    fake_socket = FakeGdbSocket()
+    monkeypatch.setattr(socket, "create_connection", lambda *_args, **_kwargs: fake_socket)
+
+    with GdbRemoteMemory() as reader:
+        with pytest.raises(GdbRemoteError, match="GDB memory read failed"):
+            reader.read_u64(0x1000)
