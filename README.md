@@ -21,9 +21,35 @@ outbreak, and spawner calculations from `pla-multi-checker`.
 - Emulator process discovery and memory reading on Windows.
 - Live PLA group and spawn-pair seed reads using verified PLA structure offsets.
 - Automatic `main.nss` base detection and live reads via Eden's GDB remote server.
+- Experimental read-only Main RNG monitoring via Eden GDB for PLA 1.1.1.
 - Group, generator, and fixed Pokémon seed derivation with spawn previews.
 - A small Tk desktop interface for manual and emulator-assisted seeds.
 - Seed and group-spawn sample CLI.
+
+## Area and encounter-data scope
+
+PLA spawner predictions are area- and spawner-specific. The
+[`pla-reverse-gui`](https://github.com/lincoln-lm/pla-reverse-gui) reference
+indexes encounter and spawner tables for Obsidian Fieldlands, Crimson
+Mirelands, Cobalt Coastlands, Seaside Hollow, Coronet Highlands, and Alabaster
+Icelands. It distinguishes single, multi, variable-multi, mass-outbreak, and
+massive-mass-outbreak spawners; generation also depends on the encounter table
+and, for some spawners, time, weather, or outbreak wave.
+
+This checker currently reads raw live group/spawn-pair seeds and displays
+experimental attribute previews derived from those seeds. It does not yet
+identify the current area or spawner, select the matching encounter table, or
+predict species; the previews are not validated against area-specific
+encounters. The live-seed output is scrollable and reports the number of
+non-zero seeds among the group's 16 slots.
+
+The GUI separates Main RNG, Spawners, MO, and MMO into tabs. Main RNG
+monitoring follows ParLiAment's PLA 1.1.1 pointer chain and samples the two
+Xoroshiro state words through Eden's GDB server. Each sample briefly pauses the
+emulator while memory is read, then resumes it; this is experimental and may
+not work on other game versions. Advance counts are searched up to 100,000
+between samples. MO and MMO tabs are placeholders until their encounter tables
+and generation flows are implemented and verified.
 
 ## Run
 
@@ -67,6 +93,15 @@ or an emulator reader.
   structures and offsets for PLA spawn groups and individual spawners.
 - [`pla-reverse`](https://github.com/lincoln-lm/pla-reverse) informed PLA seed
   reversal and generation research.
+- [`pla-reverse-gui`](https://github.com/lincoln-lm/pla-reverse-gui) provided
+  references for Hisui area coverage, spawner categories, encounter-table
+  selection, and the per-spawner RNG flow.
+- [`ParLiAment`](https://github.com/LegoFigure11/ParLiAment) provided a
+  reference for reading the Main RNG state and the PLA 1.1.1 pointer chain.
+  Its sys-botbase connection is not used by this project's Eden GDB reader.
+- [`numba-pokemon-prngs`](https://github.com/Lincoln-LM/numba_pokemon_prngs),
+  used by `pla-reverse-gui`, is a reference for PLA encounter resources and RNG
+  generation details; its code and bundled resources are not copied here.
 - [`BDSP-CheatEngine-Lua`](https://github.com/Andres-p8/BDSP-CheatEngine-Lua)
   was consulted as an emulator-memory tooling reference. Its BDSP-specific
   signatures and offsets are not used by this PLA tool.

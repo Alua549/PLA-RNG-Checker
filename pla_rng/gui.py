@@ -1,9 +1,12 @@
+import queue
+import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
 from .emulators import WindowsProcessMemory, find_emulator_processes
 from .gdb_remote import GdbRemoteMemory
 from .generation import generate_from_seed, preview_spawn_from_generator_seed
+from .main_rng import DEFAULT_ADVANCE_LIMIT, count_advances, read_main_rng_state
 from .pla_memory import read_spawn_group_seeds
 
 
@@ -11,12 +14,105 @@ class MainWindow(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("PLA-RNG-Checker")
-        self.geometry("700x740")
-        self.resizable(False, False)
+        self.geometry("850x800")
+        self.resizable(True, True)
 
-        frame = ttk.Frame(self, padding=12)
-        frame.pack(fill="both", expand=True)
+        root = ttk.Frame(self, padding=12)
+        root.pack(fill="both", expand=True)
+        root.columnconfigure(0, weight=1)
+        root.rowconfigure(1, weight=1)
 
+        connection = ttk.LabelFrame(root, text="Eden GDB connection", padding=8)
+        connection.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        ttk.Label(connection, text="Host").grid(row=0, column=0, sticky="w")
+        self.gdb_host = ttk.Entry(connection, width=18)
+        self.gdb_host.insert(0, "127.0.0.1")
+        self.gdb_host.grid(row=0, column=1, sticky="w", padx=(6, 16))
+        ttk.Label(connection, text="Port").grid(row=0, column=2, sticky="w")
+        self.gdb_port = ttk.Entry(connection, width=8)
+        self.gdb_port.insert(0, "1234")
+        self.gdb_port.grid(row=0, column=3, sticky="w", padx=(6, 16))
+        self.gdb_status = ttk.Label(
+            connection,
+            text="GDB polling briefly pauses the game while each sample is read.",
+        )
+        self.gdb_status.grid(row=0, column=4, sticky="w")
+
+        notebook = ttk.Notebook(root)
+        notebook.grid(row=1, column=0, sticky="nsew")
+        main_tab = ttk.Frame(notebook, padding=12)
+        spawner_tab = ttk.Frame(notebook, padding=12)
+        mo_tab = ttk.Frame(notebook, padding=12)
+        mmo_tab = ttk.Frame(notebook, padding=12)
+        notebook.add(main_tab, text="Main RNG")
+        notebook.add(spawner_tab, text="Spawners")
+        notebook.add(mo_tab, text="MO")
+        notebook.add(mmo_tab, text="MMO")
+
+        self._build_main_rng_tab(main_tab)
+        self._build_spawner_tab(spawner_tab)
+        self._build_unavailable_tab(mo_tab, "MO (Mass Outbreaks)")
+        self._build_unavailable_tab(mmo_tab, "MMO (Massive Mass Outbreaks)")
+        self.main_rng_updates = queue.Queue()
+        self.main_rng_stop = None
+        self.main_rng_thread = None
+        self.after(100, self._drain_main_rng_updates)
+
+    def _build_main_rng_tab(self, frame: ttk.Frame) -> None:
+        frame.columnconfigure(1, weight=1)
+        ttk.Label(
+            frame,
+            text=(
+                "Experimental live monitor. The pointer chain is referenced "
+                "from PLA 1.1.1 research."
+            ),
+            wraplength=700,
+        ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 12))
+
+        ttk.Label(frame, text="Sample interval (seconds)").grid(
+            row=1, column=0, sticky="w"
+        )
+        self.main_rng_interval = ttk.Spinbox(
+            frame, from_=0.25, to=10.0, increment=0.25, width=8
+        )
+        self.main_rng_interval.set("0.50")
+        self.main_rng_interval.grid(row=1, column=1, sticky="w", padx=8)
+        self.main_rng_start = ttk.Button(
+            frame, text="Start monitoring", command=self.start_main_rng_monitor
+        )
+        self.main_rng_start.grid(row=2, column=0, sticky="w", pady=12)
+        self.main_rng_pause = ttk.Button(
+            frame, text="Stop", command=self.stop_main_rng_monitor, state="disabled"
+        )
+        self.main_rng_pause.grid(row=2, column=1, sticky="w", pady=12)
+
+        self.main_rng_values = {}
+        for row, (key, label) in enumerate(
+            (
+                ("initial", "Initial state"),
+                ("current", "Current state"),
+                ("last", "Advances since previous sample"),
+                ("total", "Advances since monitoring started"),
+            ),
+            start=3,
+        ):
+            ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=6)
+            value = ttk.Label(frame, text="—", font=("TkFixedFont", 10))
+            value.grid(row=row, column=1, columnspan=2, sticky="w", padx=8)
+            self.main_rng_values[key] = value
+
+        ttk.Label(
+            frame,
+            text=(
+                "This reads memory only. If more than 100,000 advances occur "
+                "between samples, that interval is reported as unresolved."
+            ),
+            wraplength=700,
+        ).grid(row=7, column=0, columnspan=3, sticky="w", pady=(16, 0))
+
+    def _build_spawner_tab(self, frame: ttk.Frame) -> None:
+        frame.columnconfigure(1, weight=1)
+        frame.rowconfigure(4, weight=1)
         ttk.Label(frame, text="Fixed Pokémon seed (hex or decimal)").grid(
             column=0, row=0, sticky="w"
         )
@@ -38,8 +134,15 @@ class MainWindow(tk.Tk):
             column=0, row=3, columnspan=2, pady=8
         )
 
-        self.output = tk.Text(frame, height=16, width=58, state="disabled")
-        self.output.grid(column=0, row=4, columnspan=2, pady=(8, 0))
+        self.output = tk.Text(frame, height=16, width=80, state="disabled")
+        self.output.grid(
+            column=0, row=4, columnspan=2, sticky="nsew", pady=(8, 0)
+        )
+        output_scrollbar = ttk.Scrollbar(
+            frame, orient="vertical", command=self.output.yview
+        )
+        output_scrollbar.grid(column=2, row=4, sticky="ns", pady=(8, 0))
+        self.output.configure(yscrollcommand=output_scrollbar.set)
 
         ttk.Separator(frame).grid(column=0, row=5, columnspan=2, sticky="ew", pady=8)
         ttk.Label(frame, text="Emulator process").grid(column=0, row=6, sticky="w")
@@ -56,37 +159,148 @@ class MainWindow(tk.Tk):
         self.group_index = ttk.Spinbox(frame, from_=0, to=511, width=10)
         self.group_index.set("0")
         self.group_index.grid(column=1, row=8, sticky="w", padx=(8, 0))
-        ttk.Button(frame, text="Read live seeds", command=self.read_live_seeds).grid(
-            column=0, row=9, columnspan=2, pady=(6, 0)
-        )
+        ttk.Button(
+            frame, text="Read live seeds (Windows)", command=self.read_live_seeds
+        ).grid(column=0, row=9, columnspan=2, pady=(6, 0))
 
-        ttk.Separator(frame).grid(column=0, row=10, columnspan=3, sticky="ew", pady=8)
-        ttk.Label(frame, text="Eden GDB host / port").grid(column=0, row=11, sticky="w")
-        self.gdb_host = ttk.Entry(frame, width=18)
-        self.gdb_host.insert(0, "127.0.0.1")
-        self.gdb_host.grid(column=1, row=11, sticky="w", padx=(8, 0))
-        self.gdb_port = ttk.Entry(frame, width=8)
-        self.gdb_port.insert(0, "1234")
-        self.gdb_port.grid(column=1, row=11, sticky="w", padx=(160, 0))
         ttk.Button(frame, text="Auto-read through GDB", command=self.read_gdb_seeds).grid(
-            column=0, row=12, columnspan=2, pady=(6, 0)
+            column=0, row=10, columnspan=2, pady=(6, 0)
         )
 
         ttk.Label(frame, text="Preview rolls / guaranteed IVs").grid(
-            column=0, row=13, sticky="w"
+            column=0, row=11, sticky="w"
         )
         self.preview_rolls = ttk.Spinbox(frame, from_=1, to=100, width=5)
         self.preview_rolls.set("1")
-        self.preview_rolls.grid(column=1, row=13, sticky="w", padx=(8, 0))
+        self.preview_rolls.grid(column=1, row=11, sticky="w", padx=(8, 0))
         self.preview_ivs = ttk.Spinbox(frame, from_=0, to=6, width=5)
         self.preview_ivs.set("0")
-        self.preview_ivs.grid(column=1, row=13, sticky="w", padx=(80, 0))
+        self.preview_ivs.grid(column=1, row=11, sticky="w", padx=(80, 0))
 
         self.emulator_label = ttk.Label(
             frame, text="GDB reads send continue when finished to resume gameplay."
         )
-        self.emulator_label.grid(column=0, row=14, columnspan=3, sticky="w", pady=(8, 0))
+        self.emulator_label.grid(column=0, row=12, columnspan=3, sticky="w", pady=(8, 0))
         self.refresh_emulators()
+
+    @staticmethod
+    def _build_unavailable_tab(frame: ttk.Frame, title: str) -> None:
+        ttk.Label(
+            frame,
+            text=(
+                f"{title} predictions are not available yet. "
+                "Encounter tables and wave-specific RNG logic must be integrated "
+                "and validated before this tab can show results."
+            ),
+            wraplength=700,
+            justify="left",
+        ).pack(anchor="nw")
+
+    def start_main_rng_monitor(self) -> None:
+        if self.main_rng_thread is not None and self.main_rng_thread.is_alive():
+            return
+        try:
+            host = self.gdb_host.get().strip()
+            port = int(self.gdb_port.get())
+            interval = float(self.main_rng_interval.get())
+            if not host or not 1 <= port <= 65535:
+                raise ValueError("Enter a valid GDB host and port.")
+            if not 0.25 <= interval <= 10:
+                raise ValueError("Sample interval must be between 0.25 and 10 seconds.")
+        except ValueError as error:
+            messagebox.showerror("Invalid GDB settings", str(error))
+            return
+
+        self.main_rng_stop = threading.Event()
+        self.main_rng_start.configure(state="disabled")
+        self.main_rng_pause.configure(state="normal")
+        self.gdb_status.configure(text="Connecting to Eden and reading Main RNG...")
+        self.main_rng_thread = threading.Thread(
+            target=self._main_rng_worker,
+            args=(host, port, interval, self.main_rng_stop),
+            daemon=True,
+        )
+        self.main_rng_thread.start()
+
+    def stop_main_rng_monitor(self) -> None:
+        if self.main_rng_stop is not None:
+            self.main_rng_stop.set()
+            self.main_rng_pause.configure(state="disabled")
+            self.gdb_status.configure(text="Stopping after the current memory read...")
+
+    def _main_rng_worker(
+        self,
+        host: str,
+        port: int,
+        interval: float,
+        stop_event: threading.Event,
+    ) -> None:
+        try:
+            with GdbRemoteMemory(host, port) as reader:
+                main_base = reader.read_main_nso_base()
+                initial = read_main_rng_state(reader, main_base)
+            self.main_rng_updates.put(("initial", initial))
+            previous = (initial.state0, initial.state1)
+            total_advances = 0
+            total_is_known = True
+
+            while not stop_event.wait(interval):
+                with GdbRemoteMemory(host, port) as reader:
+                    current = read_main_rng_state(reader, main_base)
+                state = (current.state0, current.state1)
+                advances = count_advances(previous, state)
+                if advances is None:
+                    total_is_known = False
+                elif total_is_known:
+                    total_advances += advances
+                self.main_rng_updates.put(
+                    ("sample", (current, advances, total_advances, total_is_known))
+                )
+                previous = state
+        except (OSError, RuntimeError, ValueError) as error:
+            self.main_rng_updates.put(("error", str(error)))
+        finally:
+            self.main_rng_updates.put(("stopped", None))
+
+    def _drain_main_rng_updates(self) -> None:
+        try:
+            while True:
+                event, payload = self.main_rng_updates.get_nowait()
+                if event == "initial":
+                    state = payload
+                    formatted = f"{state.state0:016X} / {state.state1:016X}"
+                    self.main_rng_values["initial"].configure(text=formatted)
+                    self.main_rng_values["current"].configure(text=formatted)
+                    self.main_rng_values["last"].configure(text="—")
+                    self.main_rng_values["total"].configure(text="0")
+                    self.gdb_status.configure(
+                        text=f"Monitoring Main RNG (state at 0x{state.address:X})."
+                    )
+                elif event == "sample":
+                    state, advances, total, total_is_known = payload
+                    self.main_rng_values["current"].configure(
+                        text=f"{state.state0:016X} / {state.state1:016X}"
+                    )
+                    self.main_rng_values["last"].configure(
+                        text=(
+                            str(advances)
+                            if advances is not None
+                            else f">{DEFAULT_ADVANCE_LIMIT:,} (unresolved)"
+                        )
+                    )
+                    self.main_rng_values["total"].configure(
+                        text=str(total) if total_is_known else "unavailable"
+                    )
+                elif event == "error":
+                    self.gdb_status.configure(text=f"Main RNG monitor error: {payload}")
+                elif event == "stopped":
+                    self.main_rng_start.configure(state="normal")
+                    self.main_rng_pause.configure(state="disabled")
+                    if self.gdb_status.cget("text").startswith("Stopping"):
+                        self.gdb_status.configure(text="Main RNG monitor stopped.")
+        except queue.Empty:
+            pass
+        self.after(100, self._drain_main_rng_updates)
 
     def refresh_emulators(self) -> None:
         processes = find_emulator_processes()
@@ -118,53 +332,8 @@ class MainWindow(tk.Tk):
 
         lines = [
             f"Spawn group {seeds.group_index} memory seed: {seeds.group_seed:016X}",
-            "Live generator seeds and generated Pokemon:",
-        ]
-        for pair_index, pair in enumerate(seeds.spawn_pair_seeds):
-            for member_index, generator_seed in enumerate(pair):
-                if generator_seed == 0:
-                    continue
-                try:
-                    preview = preview_spawn_from_generator_seed(
-                        generator_seed,
-                        rolls=int(self.preview_rolls.get()),
-                        guaranteed_ivs=int(self.preview_ivs.get()),
-                    )
-                except ValueError as error:
-                    messagebox.showerror("Could not preview spawn", str(error))
-                    return
-                pokemon = preview.pokemon
-                lines.extend(
-                    [
-                        f"Pair {pair_index}, spawn {member_index + 1}",
-                        f"  Generator seed: {preview.generator_seed:016X}",
-                        f"  Group seed:     {preview.group_seed:016X}",
-                        f"  Pokemon seed:   {preview.pokemon_seed:016X}",
-                        f"  EC / PID:       {pokemon.ec:08X} / {pokemon.pid:08X}",
-                        f"  IVs:            {'/'.join(map(str, pokemon.ivs))}",
-                        f"  Nature index:   {pokemon.nature}; shiny: {pokemon.shiny}",
-                    ]
-                )
-        if len(lines) == 2:
-            lines.append("No active spawn seeds were found for this group.")
-        self._show_output(lines)
-
-    def read_gdb_seeds(self) -> None:
-        try:
-            host = self.gdb_host.get().strip()
-            port = int(self.gdb_port.get())
-            group_index = int(self.group_index.get())
-            with GdbRemoteMemory(host, port) as reader:
-                main_base = reader.read_main_nso_base()
-                seeds = read_spawn_group_seeds(reader, main_base, group_index)
-        except (ValueError, OSError, RuntimeError) as error:
-            messagebox.showerror("Could not read Eden through GDB", str(error))
-            return
-
-        lines = [
-            f"main.nss base: 0x{main_base:X}",
-            f"Spawn group {seeds.group_index} memory seed: {seeds.group_seed:016X}",
-            "Live generator seeds and generated Pokemon:",
+            f"Non-zero generator seeds: {sum(seed != 0 for pair in seeds.spawn_pair_seeds for seed in pair)}/16",
+            "Experimental seed-derived previews (not encounter-table validated):",
         ]
         for pair_index, pair in enumerate(seeds.spawn_pair_seeds):
             for member_index, generator_seed in enumerate(pair):
@@ -192,7 +361,60 @@ class MainWindow(tk.Tk):
                     ]
                 )
         if len(lines) == 3:
-            lines.append("No active spawn seeds were found for this group.")
+            lines.append("No non-zero generator seeds were found in this group.")
+        lines.append(
+            "Species and area-specific encounter data are not resolved."
+        )
+        self._show_output(lines)
+
+    def read_gdb_seeds(self) -> None:
+        try:
+            host = self.gdb_host.get().strip()
+            port = int(self.gdb_port.get())
+            group_index = int(self.group_index.get())
+            with GdbRemoteMemory(host, port) as reader:
+                main_base = reader.read_main_nso_base()
+                seeds = read_spawn_group_seeds(reader, main_base, group_index)
+        except (ValueError, OSError, RuntimeError) as error:
+            messagebox.showerror("Could not read Eden through GDB", str(error))
+            return
+
+        lines = [
+            f"main.nss base: 0x{main_base:X}",
+            f"Spawn group {seeds.group_index} memory seed: {seeds.group_seed:016X}",
+            f"Non-zero generator seeds: {sum(seed != 0 for pair in seeds.spawn_pair_seeds for seed in pair)}/16",
+            "Experimental seed-derived previews (not encounter-table validated):",
+        ]
+        for pair_index, pair in enumerate(seeds.spawn_pair_seeds):
+            for member_index, generator_seed in enumerate(pair):
+                if generator_seed == 0:
+                    continue
+                try:
+                    preview = preview_spawn_from_generator_seed(
+                        generator_seed,
+                        rolls=int(self.preview_rolls.get()),
+                        guaranteed_ivs=int(self.preview_ivs.get()),
+                    )
+                except ValueError as error:
+                    messagebox.showerror("Could not preview spawn", str(error))
+                    return
+                pokemon = preview.pokemon
+                lines.extend(
+                    [
+                        f"Pair {pair_index}, spawn {member_index + 1}",
+                        f"  Generator seed: {preview.generator_seed:016X}",
+                        f"  Group seed:     {preview.group_seed:016X}",
+                        f"  Pokemon seed:   {preview.pokemon_seed:016X}",
+                        f"  EC / PID:       {pokemon.ec:08X} / {pokemon.pid:08X}",
+                        f"  IVs:            {'/'.join(map(str, pokemon.ivs))}",
+                        f"  Nature index:   {pokemon.nature}; shiny: {pokemon.shiny}",
+                    ]
+                )
+        if len(lines) == 4:
+            lines.append("No non-zero generator seeds were found in this group.")
+        lines.append(
+            "Species and area-specific encounter data are not resolved."
+        )
         self._show_output(lines)
 
     def _show_output(self, lines: list[str]) -> None:
