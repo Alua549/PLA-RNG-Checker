@@ -56,3 +56,21 @@ and [`pla-multi-checker`](https://github.com/Andres-p8/pla-multi-checker).
 The [`pla-reverse`](https://github.com/lincoln-lm/pla-reverse) repository covers
 seed reversal/generation; it does not include emulator connection instructions
 or an emulator reader.
+
+## Credits and references
+
+- [CitraRNG](https://github.com/Andres-p8/CitraRNG) inspired the desktop RNG
+  assistant concept and UI direction.
+- [`pla-multi-checker`](https://github.com/Andres-p8/pla-multi-checker) informed
+  the PLA MMO/spawner seed flow and XOROSHIRO generation behavior.
+- [CaptureSight](https://github.com/zaksabeast/CaptureSight) provided reference
+  structures and offsets for PLA spawn groups and individual spawners.
+- [`pla-reverse`](https://github.com/lincoln-lm/pla-reverse) informed PLA seed
+  reversal and generation research.
+- [`BDSP-CheatEngine-Lua`](https://github.com/Andres-p8/BDSP-CheatEngine-Lua)
+  was consulted as an emulator-memory tooling reference. Its BDSP-specific
+  signatures and offsets are not used by this PLA tool.
+
+These references are credited for research and design context; this project is
+an independent implementation. Please also see each upstream repository's
+license and attribution requirements.
