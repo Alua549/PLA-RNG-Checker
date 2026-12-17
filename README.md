@@ -2,8 +2,9 @@
 
 An emulator-assisted RNG checker for Pokémon Legends: Arceus.
 
-The project is designed as a desktop successor to CitraRNG with the MMO,
-outbreak, and spawner calculations from `pla-multi-checker`.
+The project is designed based on the concept of CitraRNG and includes calculations for MMOs, outbreaks, and spawners, derived from `pla-multi-checker`.
+
+This tool was created with the assistance of GitHub’s AI; therefore, intellectual property rights and acknowledgments belong to the respective parties.
 
 ## Supported targets
 
