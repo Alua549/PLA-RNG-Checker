@@ -481,14 +481,19 @@ class MainWindow(tk.Tk):
             f"main.nss base: 0x{main_base:X}",
             f"Encounter area selected: {self.spawner_area.get()}",
             f"Shiny rolls configured: {rolls}",
-            "Area is selected manually; species are resolved from nearby dump entries.",
+            "Slot roll is the 0-1 weighted encounter-table value used to select a species.",
         ]
-        active_spawn_count = sum(len(group.spawns) for group in groups)
-        lines.append(
-            f"Active spawn groups: {len(groups)}; non-zero active spawns: "
-            f"{active_spawn_count}"
+        positioned_groups = [group for group in groups if group.spawns]
+        active_spawn_count = sum(len(group.spawns) for group in positioned_groups)
+        unpositioned_spawn_count = sum(
+            group.unpositioned_spawn_count for group in groups
         )
-        for group in groups:
+        lines.append(
+            f"Positioned spawn groups: {len(positioned_groups)}; "
+            f"positioned spawns: {active_spawn_count}; "
+            f"active slots without usable positions skipped: {unpositioned_spawn_count}"
+        )
+        for group in positioned_groups:
             lines.extend(
                 ["", f"Group {group.group_index} seed: {group.group_seed:016X}"]
             )
@@ -521,42 +526,53 @@ class MainWindow(tk.Tk):
                         "  Encounter:      no unique nearby table match; "
                         "species/guaranteed IVs unresolved"
                     )
-                    continue
-
-                table_name, outcomes = encounter
-                lines.append(f"  Encounter table: {table_name}")
-                if len(outcomes) != 1:
                     lines.append(
-                        "  Result varies by in-game time/weather, which is not "
-                        "currently read:"
+                        "  Preview:        IVs/nature below assume 0 guaranteed IVs"
                     )
-                    for outcome in outcomes:
-                        alpha = "Alpha " if outcome.is_alpha else ""
+                else:
+                    table_name, outcomes = encounter
+                    lines.append(f"  Encounter table: {table_name}")
+                    if len(outcomes) != 1:
                         lines.append(
-                            f"    {alpha}{outcome.species} "
-                            f"({outcome.guaranteed_ivs} guaranteed IVs; "
-                            f"{', '.join(outcome.contexts)})"
+                            "  Result varies by in-game time/weather, which is not "
+                            "currently read:"
                         )
-                    continue
+                        for outcome in outcomes:
+                            alpha = "Alpha " if outcome.is_alpha else ""
+                            lines.append(
+                                f"    {alpha}{outcome.species} "
+                                f"({outcome.guaranteed_ivs} guaranteed IVs; "
+                                f"{', '.join(outcome.contexts)})"
+                            )
+                        lines.append(
+                            "  Preview:        IVs/nature below assume 0 guaranteed IVs"
+                        )
+                    else:
+                        outcome = outcomes[0]
+                        preview = preview_spawn_from_generator_seed(
+                            spawn.generator_seed,
+                            rolls=rolls,
+                            guaranteed_ivs=outcome.guaranteed_ivs,
+                        )
+                        alpha = " (Alpha)" if outcome.is_alpha else ""
+                        lines.extend(
+                            [
+                                f"  Species:        {outcome.species}{alpha}",
+                                f"  Guaranteed IVs: {outcome.guaranteed_ivs}",
+                            ]
+                        )
 
-                outcome = outcomes[0]
-                pokemon = preview_spawn_from_generator_seed(
-                    spawn.generator_seed,
-                    rolls=rolls,
-                    guaranteed_ivs=outcome.guaranteed_ivs,
-                ).pokemon
-                alpha = " (Alpha)" if outcome.is_alpha else ""
+                pokemon = preview.pokemon
                 lines.extend(
                     [
-                        f"  Species:        {outcome.species}{alpha}",
-                        f"  Guaranteed IVs: {outcome.guaranteed_ivs}",
                         f"  EC / PID:       {pokemon.ec:08X} / {pokemon.pid:08X}",
                         f"  IVs:            {'/'.join(map(str, pokemon.ivs))}",
-                        f"  Nature index:   {pokemon.nature}; shiny: {pokemon.shiny}",
+                        f"  Nature index:   {pokemon.nature}",
+                        f"  Shiny:          {'yes' if pokemon.shiny else 'no'}",
                     ]
                 )
         if not active_spawn_count:
-            lines.append("No active spawn groups were found.")
+            lines.append("No positioned active spawn records were found.")
         self._show_output(lines)
 
     def _show_output(self, lines: list[str]) -> None:

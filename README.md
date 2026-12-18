@@ -44,6 +44,8 @@ uses the generator's slot roll to resolve the species, Alpha status, and
 guaranteed IV count. It then displays the resulting EC, PID, IVs, nature, and
 shiny status. The dump must include `allEncounters.csv`, `Encounters_All.txt`,
 and `Encounters_ha_areaXX.txt` for the selected area.
+Active slots whose memory positions are still zero or invalid are skipped and
+counted rather than being matched against the origin.
 
 Area selection and shiny rolls are manual. If the nearest spawner is too far
 away or ambiguous, the table is not resolved. Time and weather are not read

@@ -30,6 +30,7 @@ class LiveSpawnGroup:
     group_index: int
     group_seed: int
     spawns: tuple[LiveSpawn, ...]
+    unpositioned_spawn_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -123,6 +124,7 @@ def read_live_spawn_groups(
             break
 
         spawns = []
+        unpositioned_spawn_count = 0
         for pair_index in range(SPAWN_PAIR_COUNT):
             pair_offset = pair_index * SPAWN_PAIR_SIZE
             for member_index, member_offset in enumerate((0, SPAWN_DATA_SIZE)):
@@ -130,21 +132,30 @@ def read_live_spawn_groups(
                 active = data[offset + 0x0B] & 1 == 0
                 seed = struct.unpack_from("<Q", data, offset + SPAWN_SEED_OFFSET)[0]
                 position = struct.unpack_from("<fff", data, offset)
-                if (
-                    active
-                    and seed != 0
-                    and all(math.isfinite(value) for value in position)
+                if not active or seed == 0:
+                    continue
+                if not all(math.isfinite(value) for value in position) or not any(
+                    position
                 ):
-                    spawns.append(
-                        LiveSpawn(
-                            pair_index,
-                            member_index,
-                            position,
-                            seed,
-                        )
+                    unpositioned_spawn_count += 1
+                    continue
+                spawns.append(
+                    LiveSpawn(
+                        pair_index,
+                        member_index,
+                        position,
+                        seed,
                     )
+                )
 
         group_seed = struct.unpack_from("<Q", data, SPAWN_GROUP_SEED_OFFSET)[0]
-        groups.append(LiveSpawnGroup(group_index, group_seed, tuple(spawns)))
+        groups.append(
+            LiveSpawnGroup(
+                group_index,
+                group_seed,
+                tuple(spawns),
+                unpositioned_spawn_count,
+            )
+        )
 
     return tuple(groups)

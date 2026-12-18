@@ -93,6 +93,11 @@ def test_read_live_spawn_groups_returns_active_spawns_and_stops_at_first_empty()
     active_group[0x38 + 0x0B] = 0
     active_group[0x20:0x28] = (0x1234).to_bytes(8, "little")
     active_group[0x58:0x60] = (0x5678).to_bytes(8, "little")
+    active_group[SPAWN_PAIR_SIZE + 0x0B] = 0
+    unpositioned_seed_offset = SPAWN_PAIR_SIZE + SPAWN_SEED_OFFSET
+    active_group[unpositioned_seed_offset : unpositioned_seed_offset + 8] = (
+        0x9ABC
+    ).to_bytes(8, "little")
     active_group[0:12] = struct.pack("<fff", 1.0, 2.0, 3.0)
     active_group[0x38:0x44] = struct.pack("<fff", 4.0, 5.0, 6.0)
     active_group[0x408:0x410] = (0x9ABC).to_bytes(8, "little")
@@ -109,6 +114,7 @@ def test_read_live_spawn_groups_returns_active_spawns_and_stops_at_first_empty()
 
     assert len(groups) == 1
     assert groups[0].group_seed == 0x9ABC
+    assert groups[0].unpositioned_spawn_count == 1
     assert [
         (spawn.pair_index, spawn.member_index, spawn.generator_seed, spawn.position)
         for spawn in groups[0].spawns
