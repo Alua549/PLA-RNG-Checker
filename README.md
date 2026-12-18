@@ -22,6 +22,7 @@ This tool was created with the assistance of GitHub’s AI; therefore, intellect
 - Automatic `main.nss` base detection and live reads via Eden's GDB remote server.
 - Experimental read-only Main RNG monitoring via Eden GDB for PLA 1.1.1.
 - Group, generator, and fixed Pokémon seed derivation with spawn previews.
+- MMO base and bonus encounter-table species display using local dump files.
 - A small Tk desktop interface for manual and emulator-assisted seeds.
 - Seed and group-spawn sample CLI.
 
@@ -35,23 +36,29 @@ Icelands. It distinguishes single, multi, variable-multi, mass-outbreak, and
 massive-mass-outbreak spawners; generation also depends on the encounter table
 and, for some spawners, time, weather, or outbreak wave.
 
-This checker currently reads raw live group/spawn-pair seeds and displays
-experimental attribute previews derived from those seeds. It does not yet
-identify the current area or spawner, select the matching encounter table, or
-predict species; the previews are not validated against area-specific
-encounters. The live-seed output is scrollable and reports the number of
-non-zero seeds among the group's 16 slots.
+For ordinary spawners and mass outbreaks, this checker currently reads raw live
+group/spawn-pair seeds and displays experimental attribute previews derived
+from those seeds. It does not yet identify the current area or spawner, select
+the matching encounter table, or predict species; the previews are not
+validated against area-specific encounters. The live-seed output is scrollable
+and reports the number of non-zero seeds among the group's 16 slots.
 
 The GUI separates Main RNG, Spawners, MO, and MMO into tabs. The MMO tab can
 inspect an exported `mmo.bin` block, showing recognized areas, active status,
-and per-spawner table identifiers, seeds, and counts. Encounter-table lookup
-and Pokémon predictions are not implemented yet. MO remains a placeholder.
+and per-spawner table identifiers, seeds, and counts. Load the `Dump` folder
+from `PLA-Dump-Wild` to resolve base and bonus encounter-table IDs to their
+candidate species. These are table contents, not necessarily the
+RNG-selected Pokémon when a table contains multiple species. The MMO tab can
+read live data through Eden GDB using an experimental pointer chain, or inspect
+an exported block. Validate the live pointer offsets against the game's
+version before relying on them. MO remains a placeholder.
 Main RNG monitoring follows ParLiAment's PLA 1.1.1 pointer chain and samples
-the two Xoroshiro state words through Eden's GDB server. Each sample briefly pauses the
-emulator while memory is read, then resumes it; this is experimental and may
-not work on other game versions. Advance counts are searched up to 100,000
-between samples. MO and MMO tabs are placeholders until their encounter tables
-and generation flows are implemented and verified.
+the two Xoroshiro state words through Eden's GDB server. Each sample briefly
+pauses the emulator while memory is read, then resumes it; this is experimental
+and may not work on other game versions. Advance counts are searched up to
+100,000 between samples. MMO live pointer offsets are referenced from
+[`pla-multi-checker`](https://github.com/Andres-p8/pla-multi-checker) and have
+not been verified against every game version.
 
 ## Run
 

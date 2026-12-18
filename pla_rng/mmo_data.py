@@ -1,12 +1,18 @@
 import struct
 from dataclasses import dataclass
 
+from .memory import MemoryReader
+
 MMO_SPAWNER_SIZE = 0x90
 MMO_AREA_SIZE = 0xB80
 MMO_AREA_COUNT = 5
 MMO_SPAWNERS_PER_AREA = 20
 MMO_BLOCK_SIZE = 0x3980
 MMO_EMPTY_AREA_HASH = 0xCBF29CE484222645
+MMO_SINGLETON_OFFSET = 0x42BA6B0
+MMO_POINTER_OFFSETS = (0x2B0, 0x58, 0x18)
+MMO_BLOCK_OFFSET = 0x1B0
+MMO_READ_CHUNK_SIZE = 0x400
 
 AREA_NAMES = {
     0xE3BBEF047A645A1D: "Obsidian Fieldlands",
@@ -93,3 +99,24 @@ def parse_mmo_block(data: bytes) -> tuple[MMOArea, ...]:
         areas.append(MMOArea(area_hash, active, tuple(spawners)))
 
     return tuple(areas)
+
+
+def read_live_mmo_block(reader: MemoryReader, main_nso_base: int) -> bytes:
+    if main_nso_base <= 0:
+        raise ValueError("main NSO base must be a positive address")
+
+    pointer = reader.read_u64(main_nso_base + MMO_SINGLETON_OFFSET)
+    if pointer == 0:
+        raise RuntimeError("PLA MMO singleton pointer is null")
+
+    for offset in MMO_POINTER_OFFSETS:
+        pointer = reader.read_u64(pointer + offset)
+        if pointer == 0:
+            raise RuntimeError("PLA MMO data pointer is null")
+
+    block_address = pointer + MMO_BLOCK_OFFSET
+    data = bytearray()
+    for offset in range(0, MMO_BLOCK_SIZE, MMO_READ_CHUNK_SIZE):
+        size = min(MMO_READ_CHUNK_SIZE, MMO_BLOCK_SIZE - offset)
+        data.extend(reader.read_bytes(block_address + offset, size))
+    return bytes(data)

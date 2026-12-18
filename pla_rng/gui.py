@@ -3,10 +3,11 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+from .encounter_data import EncounterCatalog
 from .gdb_remote import GdbRemoteMemory
 from .generation import generate_from_seed, preview_spawn_from_generator_seed
 from .main_rng import DEFAULT_ADVANCE_LIMIT, count_advances, read_main_rng_state
-from .mmo_data import MMO_BLOCK_SIZE, parse_mmo_block
+from .mmo_data import MMO_BLOCK_SIZE, parse_mmo_block, read_live_mmo_block
 from .pla_memory import read_spawn_group_seeds
 
 
@@ -53,6 +54,7 @@ class MainWindow(tk.Tk):
         self._build_spawner_tab(spawner_tab)
         self._build_unavailable_tab(mo_tab, "MO (Mass Outbreaks)")
         self._build_mmo_tab(mmo_tab)
+        self.encounter_catalog = None
         self.main_rng_updates = queue.Queue()
         self.main_rng_stop = None
         self.main_rng_thread = None
@@ -184,12 +186,13 @@ class MainWindow(tk.Tk):
 
     def _build_mmo_tab(self, frame: ttk.Frame) -> None:
         frame.columnconfigure(0, weight=1)
-        frame.rowconfigure(2, weight=1)
+        frame.rowconfigure(3, weight=1)
         ttk.Label(
             frame,
             text=(
-                "Inspect an MMO block exported as mmo.bin. This reads area and "
-                "spawner parameters; species predictions are not implemented yet."
+                "Read live MMO data through Eden GDB or inspect an exported "
+                "mmo.bin. Load PLA-Dump-Wild data to resolve species in the "
+                "base and bonus encounter tables. Live offsets are experimental."
             ),
             wraplength=700,
             justify="left",
@@ -199,13 +202,36 @@ class MainWindow(tk.Tk):
             text="Open mmo.bin",
             command=self.open_mmo_block,
         ).grid(row=1, column=0, sticky="w", pady=(0, 8))
+        ttk.Button(
+            frame,
+            text="Load PLA-Dump-Wild folder",
+            command=self.load_encounter_dump,
+        ).grid(row=1, column=1, sticky="w", padx=8, pady=(0, 8))
+        ttk.Button(
+            frame,
+            text="Read live MMO via GDB",
+            command=self.read_live_mmo,
+        ).grid(row=1, column=2, sticky="w", padx=8, pady=(0, 8))
+        self.encounter_status = ttk.Label(frame, text="No encounter dump loaded.")
+        self.encounter_status.grid(row=2, column=0, columnspan=4, sticky="w")
         self.mmo_output = tk.Text(frame, height=20, width=80, state="disabled")
-        self.mmo_output.grid(row=2, column=0, sticky="nsew")
+        self.mmo_output.grid(row=3, column=0, columnspan=3, sticky="nsew")
         scrollbar = ttk.Scrollbar(
             frame, orient="vertical", command=self.mmo_output.yview
         )
-        scrollbar.grid(row=2, column=1, sticky="ns")
+        scrollbar.grid(row=3, column=3, sticky="ns")
         self.mmo_output.configure(yscrollcommand=scrollbar.set)
+
+    def load_encounter_dump(self) -> None:
+        directory = filedialog.askdirectory(title="Select PLA-Dump-Wild/Dump folder")
+        if not directory:
+            return
+        try:
+            self.encounter_catalog = EncounterCatalog.load(directory)
+        except (OSError, ValueError) as error:
+            messagebox.showerror("Could not load encounter dumps", str(error))
+            return
+        self.encounter_status.configure(text=f"Loaded MMO encounter dump: {directory}")
 
     def open_mmo_block(self) -> None:
         path = filedialog.askopenfilename(
@@ -223,7 +249,32 @@ class MainWindow(tk.Tk):
             messagebox.showerror("Could not read MMO block", str(error))
             return
 
-        lines = [f"File: {path}", f"Block size: {len(data):#x} bytes"]
+        self._show_mmo_areas(
+            areas,
+            [f"File: {path}", f"Block size: {len(data):#x} bytes"],
+        )
+
+    def read_live_mmo(self) -> None:
+        try:
+            host = self.gdb_host.get().strip()
+            port = int(self.gdb_port.get())
+            if not host or not 1 <= port <= 65535:
+                raise ValueError("Enter a valid GDB host and port.")
+            with GdbRemoteMemory(host, port) as reader:
+                main_base = reader.read_main_nso_base()
+                data = read_live_mmo_block(reader, main_base)
+            areas = parse_mmo_block(data)
+        except (ValueError, OSError, RuntimeError) as error:
+            messagebox.showerror("Could not read live MMO data", str(error))
+            return
+
+        self._show_mmo_areas(
+            areas,
+            [f"Live via Eden GDB; main.nss base: 0x{main_base:X}"],
+        )
+
+    def _show_mmo_areas(self, areas, header_lines: list[str]) -> None:
+        lines = list(header_lines)
         for area_index, area in enumerate(areas):
             lines.extend(
                 [
@@ -237,6 +288,8 @@ class MainWindow(tk.Tk):
             ]
             lines.append(f"  Spawners with base tables: {len(present_spawners)}/20")
             for spawner in present_spawners:
+                base_species = self._table_species_summary(spawner.base_table)
+                bonus_species = self._table_species_summary(spawner.bonus_table)
                 lines.extend(
                     [
                         f"  Spawner {spawner.index + 1}:",
@@ -245,6 +298,8 @@ class MainWindow(tk.Tk):
                             f"{spawner.display_species}/{spawner.display_form}; "
                             f"status: {spawner.status}"
                         ),
+                        f"    Base-table candidates: {base_species}",
+                        f"    Bonus-table candidates: {bonus_species}",
                         (
                             f"    Base/bonus tables: 0x{spawner.base_table:016X} / "
                             f"0x{spawner.bonus_table:016X}"
@@ -264,6 +319,16 @@ class MainWindow(tk.Tk):
         self.mmo_output.delete("1.0", "end")
         self.mmo_output.insert("1.0", "\n".join(lines))
         self.mmo_output.configure(state="disabled")
+
+    def _table_species_summary(self, table_id: int) -> str:
+        if table_id in (0, 0xCBF29CE484222645):
+            return "none"
+        if self.encounter_catalog is None:
+            return "load the PLA-Dump-Wild folder to resolve this table"
+        species = self.encounter_catalog.table_species(table_id)
+        if species is None:
+            return f"table 0x{table_id:016X} not found in loaded dumps"
+        return ", ".join(species)
 
     def start_main_rng_monitor(self) -> None:
         if self.main_rng_thread is not None and self.main_rng_thread.is_alive():
