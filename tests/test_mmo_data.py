@@ -131,6 +131,75 @@ def test_encounter_catalog_requires_both_dump_files(tmp_path):
         EncounterCatalog.load(tmp_path)
 
 
+def test_encounter_catalog_resolves_live_position_and_slot_across_contexts(tmp_path):
+    table_id = 0x1234
+    (tmp_path / "allEncounters.csv").write_text(
+        "TableName\tTableID\tTable\n"
+        f"eve_ex_01\t{table_id:016X}\t{_serialized_slot(25)}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "Encounters_All.txt").write_text(
+        '"eve_ex_01" (Lv. 1-10):\n'
+        "\t- 50.00%\tPikachu\tPerfectIvs=0\n"
+        "\t- 50.00%\tRaichu\tAlphaLevel=40 PerfectIvs=3\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "Encounters_ha_area01.txt").write_text(
+        '"eve_ex_01" (Lv. 1-10):\n'
+        '\tSpawner @ "s1"_0123456789ABCDEF @ (10, 0, 20)\n'
+        "\tDawn/None:\n"
+        "\t\t- 50.00%\tPikachu\tPerfectIvs=0\n"
+        "\t\t- 50.00%\tRaichu\tAlphaLevel=40 PerfectIvs=3\n"
+        "\tNight/None:\n"
+        "\t\t- 100.00%\tPikachu\tPerfectIvs=0\n",
+        encoding="utf-8",
+    )
+
+    catalog = EncounterCatalog.load(tmp_path)
+    resolved = catalog.resolve_area_spawn(
+        "Obsidian Fieldlands", (11.0, 3.0, 21.0), 0.75
+    )
+    same_result = catalog.resolve_area_spawn(
+        "Obsidian Fieldlands", (11.0, 3.0, 21.0), 0.25
+    )
+
+    assert resolved is not None
+    table_name, outcomes = resolved
+    assert table_name == "eve_ex_01"
+    assert {
+        (outcome.species, outcome.is_alpha, outcome.guaranteed_ivs)
+        for outcome in outcomes
+    } == {("Raichu", True, 3), ("Pikachu", False, 0)}
+    assert same_result is not None
+    assert len(same_result[1]) == 1
+    assert same_result[1][0].species == "Pikachu"
+    assert same_result[1][0].contexts == ("Dawn/None", "Night/None")
+
+
+def test_encounter_catalog_leaves_unmatched_live_position_unresolved(tmp_path):
+    table_id = 0x1234
+    (tmp_path / "allEncounters.csv").write_text(
+        "TableName\tTableID\tTable\n"
+        f"eve_ex_01\t{table_id:016X}\t{_serialized_slot(25)}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "Encounters_All.txt").write_text(
+        '"eve_ex_01" (Lv. 1-10):\n', encoding="utf-8"
+    )
+    (tmp_path / "Encounters_ha_area01.txt").write_text(
+        '"eve_ex_01" (Lv. 1-10):\n'
+        '\tSpawner @ "s1"_0123456789ABCDEF @ (10, 0, 20)\n',
+        encoding="utf-8",
+    )
+
+    catalog = EncounterCatalog.load(tmp_path)
+
+    assert (
+        catalog.resolve_area_spawn("Obsidian Fieldlands", (100.0, 0.0, 100.0), 0.5)
+        is None
+    )
+
+
 def test_read_live_mmo_block_follows_pointer_chain_and_reads_block():
     class FakeMemory:
         def __init__(self):

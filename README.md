@@ -36,12 +36,23 @@ Icelands. It distinguishes single, multi, variable-multi, mass-outbreak, and
 massive-mass-outbreak spawners; generation also depends on the encounter table
 and, for some spawners, time, weather, or outbreak wave.
 
-For ordinary spawners and mass outbreaks, this checker currently reads raw live
-group/spawn-pair seeds and displays experimental attribute previews derived
-from those seeds. It does not yet identify the current area or spawner, select
-the matching encounter table, or predict species; the previews are not
-validated against area-specific encounters. The live-seed output is scrollable
-and reports the number of non-zero seeds among the group's 16 slots.
+For ordinary live spawns, select the area manually, load the local
+`PLA-Dump-Wild/Dump` folder, and choose the shiny-roll count before reading
+spawns through Eden GDB. The checker reads active spawn positions and seeds,
+matches each position to a nearby spawner in that area's encounter report, and
+uses the generator's slot roll to resolve the species, Alpha status, and
+guaranteed IV count. It then displays the resulting EC, PID, IVs, nature, and
+shiny status. The dump must include `allEncounters.csv`, `Encounters_All.txt`,
+and `Encounters_ha_areaXX.txt` for the selected area.
+
+Area selection and shiny rolls are manual. If the nearest spawner is too far
+away or ambiguous, the table is not resolved. Time and weather are not read
+from memory; when those contexts produce different species or guaranteed IV
+counts, the checker displays the possible outcomes rather than claiming one
+is current. Treat live position matching and encounter predictions as
+experimental until validated against the target game version and emulator.
+The Spawners tab's separate fixed-seed generator remains available for manual
+seed calculations.
 
 The GUI separates Main RNG, Spawners, MO, and MMO into tabs. The MMO tab can
 inspect an exported `mmo.bin` block, showing recognized areas, active status,

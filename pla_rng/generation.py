@@ -23,6 +23,7 @@ class SpawnPreview:
     generator_seed: int
     group_seed: int
     pokemon_seed: int
+    slot_roll: float
     pokemon: PokemonData
 
 
@@ -39,7 +40,7 @@ def preview_spawn_from_generator_seed(
 
     group_rng.next()
     fixed_rng = Xoroshiro128Plus(generator_seed)
-    fixed_rng.next()
+    slot_roll = fixed_rng.next() / 2**64
     pokemon_seed = fixed_rng.next()
     pokemon = generate_from_seed(
         pokemon_seed,
@@ -47,7 +48,7 @@ def preview_spawn_from_generator_seed(
         guaranteed_ivs=guaranteed_ivs,
         fixed_gender=fixed_gender,
     )
-    return SpawnPreview(generator_seed, group_seed, pokemon_seed, pokemon)
+    return SpawnPreview(generator_seed, group_seed, pokemon_seed, slot_roll, pokemon)
 
 
 def generate_from_seed(

@@ -3,12 +3,12 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from .encounter_data import EncounterCatalog
+from .encounter_data import AREA_DUMP_CODES, EncounterCatalog
 from .gdb_remote import GdbRemoteMemory
 from .generation import generate_from_seed, preview_spawn_from_generator_seed
 from .main_rng import DEFAULT_ADVANCE_LIMIT, count_advances, read_main_rng_state
 from .mmo_data import MMO_BLOCK_SIZE, parse_mmo_block, read_live_mmo_block
-from .pla_memory import read_spawn_group_seeds
+from .pla_memory import read_live_spawn_groups
 
 
 class MainWindow(tk.Tk):
@@ -147,29 +147,45 @@ class MainWindow(tk.Tk):
         self.output.configure(yscrollcommand=output_scrollbar.set)
 
         ttk.Separator(frame).grid(column=0, row=5, columnspan=2, sticky="ew", pady=8)
-        ttk.Label(frame, text="Spawn group").grid(column=0, row=6, sticky="w")
-        self.group_index = ttk.Spinbox(frame, from_=0, to=511, width=10)
-        self.group_index.set("0")
-        self.group_index.grid(column=1, row=6, sticky="w", padx=(8, 0))
+        ttk.Label(frame, text="Encounter area (select manually)").grid(
+            column=0, row=6, sticky="w"
+        )
+        self.spawner_area = ttk.Combobox(
+            frame, values=tuple(AREA_DUMP_CODES), state="readonly", width=28
+        )
+        self.spawner_area.set("Obsidian Fieldlands")
+        self.spawner_area.grid(column=1, row=6, sticky="w", padx=(8, 0))
         ttk.Button(
-            frame, text="Read live seeds via GDB", command=self.read_gdb_seeds
-        ).grid(column=0, row=7, columnspan=2, pady=(6, 0))
+            frame,
+            text="Load PLA-Dump-Wild folder",
+            command=self.load_encounter_dump,
+        ).grid(column=0, row=7, sticky="w", pady=(6, 0))
 
-        ttk.Label(frame, text="Preview rolls / guaranteed IVs").grid(
+        ttk.Label(frame, text="Shiny rolls (Pokédex + charm)").grid(
             column=0, row=8, sticky="w"
         )
-        self.preview_rolls = ttk.Spinbox(frame, from_=1, to=100, width=5)
+        self.preview_rolls = ttk.Spinbox(frame, from_=1, to=6, width=5)
         self.preview_rolls.set("1")
         self.preview_rolls.grid(column=1, row=8, sticky="w", padx=(8, 0))
-        self.preview_ivs = ttk.Spinbox(frame, from_=0, to=6, width=5)
-        self.preview_ivs.set("0")
-        self.preview_ivs.grid(column=1, row=8, sticky="w", padx=(80, 0))
+        self.spawner_catalog_status = ttk.Label(
+            frame, text="No PLA-Dump-Wild folder loaded."
+        )
+        self.spawner_catalog_status.grid(
+            column=0, row=9, columnspan=3, sticky="w", pady=(4, 0)
+        )
+        ttk.Button(
+            frame,
+            text="Read live area spawns via GDB",
+            command=self.read_gdb_seeds,
+        ).grid(column=0, row=10, columnspan=2, sticky="w", pady=(6, 0))
 
         self.emulator_label = ttk.Label(
             frame,
             text="Uses the Eden GDB guest-memory address space and resumes after reading.",
         )
-        self.emulator_label.grid(column=0, row=9, columnspan=3, sticky="w", pady=(8, 0))
+        self.emulator_label.grid(
+            column=0, row=11, columnspan=3, sticky="w", pady=(8, 0)
+        )
 
     @staticmethod
     def _build_unavailable_tab(frame: ttk.Frame, title: str) -> None:
@@ -232,6 +248,9 @@ class MainWindow(tk.Tk):
             messagebox.showerror("Could not load encounter dumps", str(error))
             return
         self.encounter_status.configure(text=f"Loaded MMO encounter dump: {directory}")
+        self.spawner_catalog_status.configure(
+            text=f"Loaded spawner encounter dump: {directory}"
+        )
 
     def open_mmo_block(self) -> None:
         path = filedialog.askopenfilename(
@@ -437,53 +456,107 @@ class MainWindow(tk.Tk):
         self.after(100, self._drain_main_rng_updates)
 
     def read_gdb_seeds(self) -> None:
+        if self.encounter_catalog is None:
+            messagebox.showerror(
+                "Encounter data required",
+                "Load the PLA-Dump-Wild folder before reading area spawns.",
+            )
+            return
         try:
             host = self.gdb_host.get().strip()
             port = int(self.gdb_port.get())
-            group_index = int(self.group_index.get())
+            rolls = int(self.preview_rolls.get())
+            if not host or not 1 <= port <= 65535:
+                raise ValueError("Enter a valid GDB host and port.")
+            if not 1 <= rolls <= 6:
+                raise ValueError("Shiny rolls must be between 1 and 6.")
             with GdbRemoteMemory(host, port) as reader:
                 main_base = reader.read_main_nso_base()
-                seeds = read_spawn_group_seeds(reader, main_base, group_index)
+                groups = read_live_spawn_groups(reader, main_base)
         except (ValueError, OSError, RuntimeError) as error:
             messagebox.showerror("Could not read Eden through GDB", str(error))
             return
 
         lines = [
             f"main.nss base: 0x{main_base:X}",
-            f"Spawn group {seeds.group_index} memory seed: {seeds.group_seed:016X}",
-            f"Non-zero generator seeds: {sum(seed != 0 for pair in seeds.spawn_pair_seeds for seed in pair)}/16",
-            "Experimental seed-derived previews (not encounter-table validated):",
+            f"Encounter area selected: {self.spawner_area.get()}",
+            f"Shiny rolls configured: {rolls}",
+            "Area is selected manually; species are resolved from nearby dump entries.",
         ]
-        for pair_index, pair in enumerate(seeds.spawn_pair_seeds):
-            for member_index, generator_seed in enumerate(pair):
-                if generator_seed == 0:
-                    continue
+        active_spawn_count = sum(len(group.spawns) for group in groups)
+        lines.append(
+            f"Active spawn groups: {len(groups)}; non-zero active spawns: "
+            f"{active_spawn_count}"
+        )
+        for group in groups:
+            lines.extend(
+                ["", f"Group {group.group_index} seed: {group.group_seed:016X}"]
+            )
+            for spawn in group.spawns:
                 try:
                     preview = preview_spawn_from_generator_seed(
-                        generator_seed,
-                        rolls=int(self.preview_rolls.get()),
-                        guaranteed_ivs=int(self.preview_ivs.get()),
+                        spawn.generator_seed,
+                        rolls=rolls,
                     )
-                except ValueError as error:
-                    messagebox.showerror("Could not preview spawn", str(error))
+                    encounter = self.encounter_catalog.resolve_area_spawn(
+                        self.spawner_area.get(),
+                        spawn.position,
+                        preview.slot_roll,
+                    )
+                except (OSError, ValueError) as error:
+                    messagebox.showerror("Could not resolve live spawn", str(error))
                     return
-                pokemon = preview.pokemon
                 lines.extend(
                     [
-                        f"Pair {pair_index}, spawn {member_index + 1}",
+                        "",
+                        f"Pair {spawn.pair_index}, spawn {spawn.member_index + 1}",
+                        f"  Position:       {spawn.position[0]:.2f}, "
+                        f"{spawn.position[1]:.2f}, {spawn.position[2]:.2f}",
                         f"  Generator seed: {preview.generator_seed:016X}",
-                        f"  Group seed:     {preview.group_seed:016X}",
-                        f"  Pokemon seed:   {preview.pokemon_seed:016X}",
+                        f"  Slot roll:      {preview.slot_roll:.8f}",
+                    ]
+                )
+                if encounter is None:
+                    lines.append(
+                        "  Encounter:      no unique nearby table match; "
+                        "species/guaranteed IVs unresolved"
+                    )
+                    continue
+
+                table_name, outcomes = encounter
+                lines.append(f"  Encounter table: {table_name}")
+                if len(outcomes) != 1:
+                    lines.append(
+                        "  Result varies by in-game time/weather, which is not "
+                        "currently read:"
+                    )
+                    for outcome in outcomes:
+                        alpha = "Alpha " if outcome.is_alpha else ""
+                        lines.append(
+                            f"    {alpha}{outcome.species} "
+                            f"({outcome.guaranteed_ivs} guaranteed IVs; "
+                            f"{', '.join(outcome.contexts)})"
+                        )
+                    continue
+
+                outcome = outcomes[0]
+                pokemon = preview_spawn_from_generator_seed(
+                    spawn.generator_seed,
+                    rolls=rolls,
+                    guaranteed_ivs=outcome.guaranteed_ivs,
+                ).pokemon
+                alpha = " (Alpha)" if outcome.is_alpha else ""
+                lines.extend(
+                    [
+                        f"  Species:        {outcome.species}{alpha}",
+                        f"  Guaranteed IVs: {outcome.guaranteed_ivs}",
                         f"  EC / PID:       {pokemon.ec:08X} / {pokemon.pid:08X}",
                         f"  IVs:            {'/'.join(map(str, pokemon.ivs))}",
                         f"  Nature index:   {pokemon.nature}; shiny: {pokemon.shiny}",
                     ]
                 )
-        if len(lines) == 4:
-            lines.append("No non-zero generator seeds were found in this group.")
-        lines.append(
-            "Species and area-specific encounter data are not resolved."
-        )
+        if not active_spawn_count:
+            lines.append("No active spawn groups were found.")
         self._show_output(lines)
 
     def _show_output(self, lines: list[str]) -> None:

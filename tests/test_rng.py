@@ -40,3 +40,14 @@ def test_spawn_preview_recovers_group_and_pokemon_seeds():
     assert preview.generator_seed == generator_seed
     assert preview.pokemon_seed == fixed_rng.next()
     assert generator_seed == (group_seed + XOROSHIRO_DEFAULT_STATE) & ((1 << 64) - 1)
+
+
+def test_spawn_preview_exposes_encounter_slot_roll():
+    group_seed = 0x123456789ABCDEF0
+    generator_seed = Xoroshiro128Plus(group_seed).next()
+    rng = Xoroshiro128Plus(generator_seed)
+
+    preview = preview_spawn_from_generator_seed(generator_seed)
+
+    assert preview.slot_roll == rng.next() / 2**64
+    assert preview.pokemon_seed == rng.next()

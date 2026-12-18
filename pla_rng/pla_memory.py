@@ -1,3 +1,5 @@
+import math
+import struct
 from dataclasses import dataclass
 
 from .memory import MemoryReader
@@ -13,6 +15,21 @@ SPAWN_DATA_SIZE = 0x38
 SPAWN_SEED_OFFSET = 0x20
 SPAWN_PAIR_COUNT = 8
 MAX_SPAWN_GROUPS = 512
+
+
+@dataclass(frozen=True)
+class LiveSpawn:
+    pair_index: int
+    member_index: int
+    position: tuple[float, float, float]
+    generator_seed: int
+
+
+@dataclass(frozen=True)
+class LiveSpawnGroup:
+    group_index: int
+    group_seed: int
+    spawns: tuple[LiveSpawn, ...]
 
 
 @dataclass(frozen=True)
@@ -60,3 +77,74 @@ def read_spawn_group_seeds(
         pair_seeds.append((first_seed, second_seed))
 
     return SpawnGroupSeeds(group_index, group_seed, tuple(pair_seeds))
+
+
+def read_live_spawn_groups(
+    reader: MemoryReader,
+    main_nso_base: int,
+) -> tuple[LiveSpawnGroup, ...]:
+    if main_nso_base <= 0:
+        raise ValueError("main NSO base must be a positive address")
+
+    singleton = reader.read_u64(main_nso_base + SPAWN_SINGLETON_OFFSET)
+    if singleton == 0:
+        raise RuntimeError("PLA SpawnSingleton pointer is null")
+
+    group_list = reader.read_u64(singleton + SPAWN_GROUP_LIST_OFFSET)
+    if group_list == 0:
+        raise RuntimeError("PLA spawn group list pointer is null")
+
+    group_count_bytes = reader.read_u32(group_list + SPAWN_GROUP_COUNT_OFFSET)
+    group_count = min(group_count_bytes // SPAWN_GROUP_SIZE, MAX_SPAWN_GROUPS)
+    groups = []
+
+    for group_index in range(group_count):
+        group_address = (
+            group_list
+            + SPAWN_GROUP_LIST_DATA_OFFSET
+            + group_index * SPAWN_GROUP_SIZE
+        )
+        data = reader.read_bytes(group_address, SPAWN_GROUP_SIZE)
+        if len(data) != SPAWN_GROUP_SIZE:
+            raise RuntimeError(
+                f"Short spawn group read at index {group_index}: "
+                f"expected {SPAWN_GROUP_SIZE:#x} bytes, got {len(data):#x}"
+            )
+
+        group_active = any(
+            data[
+                pair_index * SPAWN_PAIR_SIZE + SPAWN_DATA_SIZE + 0x0B
+            ]
+            & 1
+            == 0
+            for pair_index in range(SPAWN_PAIR_COUNT)
+        )
+        if not group_active:
+            break
+
+        spawns = []
+        for pair_index in range(SPAWN_PAIR_COUNT):
+            pair_offset = pair_index * SPAWN_PAIR_SIZE
+            for member_index, member_offset in enumerate((0, SPAWN_DATA_SIZE)):
+                offset = pair_offset + member_offset
+                active = data[offset + 0x0B] & 1 == 0
+                seed = struct.unpack_from("<Q", data, offset + SPAWN_SEED_OFFSET)[0]
+                position = struct.unpack_from("<fff", data, offset)
+                if (
+                    active
+                    and seed != 0
+                    and all(math.isfinite(value) for value in position)
+                ):
+                    spawns.append(
+                        LiveSpawn(
+                            pair_index,
+                            member_index,
+                            position,
+                            seed,
+                        )
+                    )
+
+        group_seed = struct.unpack_from("<Q", data, SPAWN_GROUP_SEED_OFFSET)[0]
+        groups.append(LiveSpawnGroup(group_index, group_seed, tuple(spawns)))
+
+    return tuple(groups)
