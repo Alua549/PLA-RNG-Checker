@@ -60,7 +60,21 @@ def test_parse_mmo_block_reads_area_and_spawner_parameters():
     )
     assert spawner.has_base_table
     assert spawner.has_bonus_table
+    assert spawner.effective_bonus_count == 2
     assert areas[1].name == "Empty area"
+
+
+def test_effective_bonus_count_is_zero_without_bonus_table():
+    data = bytearray(MMO_BLOCK_SIZE)
+    spawner_offset = 0x10
+    struct.pack_into("<Q", data, spawner_offset + 0x38, 0x1234)
+    struct.pack_into("<Q", data, spawner_offset + 0x40, 0xCBF29CE484222645)
+    data[spawner_offset + 0x74] = 6
+
+    spawner = parse_mmo_block(data)[0].spawners[0]
+
+    assert spawner.bonus_count == 6
+    assert spawner.effective_bonus_count == 0
 
 
 @pytest.mark.parametrize("size", [0, MMO_BLOCK_SIZE - 1, MMO_BLOCK_SIZE + 1])

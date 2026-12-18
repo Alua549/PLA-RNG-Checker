@@ -48,6 +48,10 @@ class MMOSpawner:
     def has_bonus_table(self) -> bool:
         return self.bonus_table not in (0, MMO_EMPTY_AREA_HASH)
 
+    @property
+    def effective_bonus_count(self) -> int:
+        return self.bonus_count if self.has_bonus_table else 0
+
 
 @dataclass(frozen=True)
 class MMOArea:

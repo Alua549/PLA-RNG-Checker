@@ -310,7 +310,7 @@ class MainWindow(tk.Tk):
                         ),
                         (
                             f"    Base/bonus/spawned counts: {spawner.base_count} / "
-                            f"{spawner.bonus_count} / {spawner.spawned_count}"
+                            f"{spawner.effective_bonus_count} / {spawner.spawned_count}"
                         ),
                     ]
                 )
